@@ -40,7 +40,7 @@ Fill in the entry in `site/changelog.html`, commit and push to the main branch. 
 (`.github/workflows/release.yml`) then runs the unit tests, builds the installer, publishes it as a GitHub
 release. Pushes that don't change the version only update the website.
 
-Vercel puts the website online on every push to the main branch, as `vercel.json` says. Its build runs
+Vercel puts the website online at https://frog-browser.vercel.app on every push to the main branch, as `vercel.json` says. Its build runs
 `node tools/site.mjs --released`, which fills in the version, size and checksum of the newest release and
 links to its installer on GitHub. A new release is ready some minutes after its push, so the pages also
 ask `api/release.mjs` which one to offer.
