@@ -106,6 +106,7 @@ on.cleared = () => { $('clear-note').textContent = 'Cleared.'; };
 
 $('update').onclick = () => send('update-lists');
 $('usage').onclick = () => send('usage');
+$('ask').onclick = () => send('ask');
 $('default').onclick = () => send('default-browser');
 $('sites-reset').onclick = () => set('sites', []);
 // The first click arms the button and the second one clears.

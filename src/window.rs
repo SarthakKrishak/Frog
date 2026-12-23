@@ -41,6 +41,7 @@ const TILE_H: f32 = 42.0;
 /// Title bar of each page in a split.
 const HEAD: f32 = 34.0;
 const CAPTION_W: f32 = 44.0;
+const CHAT_W: f32 = 380.0;
 
 pub mod glyph {
     pub const BACK: &str = "\u{E72B}";
@@ -89,6 +90,7 @@ pub mod glyph {
     pub const ZOOM_OUT: &str = "\u{E71F}";
     pub const GROUP: &str = "\u{F168}";
     pub const PERSON: &str = "\u{E77B}";
+    pub const MIC: &str = "\u{E720}";
     pub const CHECK: &str = "\u{E73E}";
     pub const EDIT: &str = "\u{E70F}";
 }
@@ -118,6 +120,7 @@ pub enum Hit {
     /// "Add to Frog" on a Web Store page.
     GetExtension,
     Usage,
+    Ask,
     Minimize,
     Maximize,
     Close,
@@ -142,6 +145,11 @@ pub struct Browser {
     pub groups: Vec<Group>,
     /// A link being previewed over the page.
     pub peek: Option<Peek>,
+    /// The assistant's page beside the others. It stays a while after it's closed.
+    pub panel: Option<Tab>,
+    pub chat_open: bool,
+    /// The keyboard is in the assistant's panel.
+    pub in_chat: bool,
     pub minimized: bool,
     /// Where it was when it closed.
     pub placement: Option<(Option<[i32; 4]>, bool)>,
@@ -205,6 +213,9 @@ pub struct Layout {
     pub split: Rect,
     get_extension: Rect,
     pub usage: Rect,
+    ask: Rect,
+    /// The assistant's panel, right of the pages.
+    chat: Rect,
     caption: [Rect; 3],
     pub start_box: Rect,
     sites: Vec<Rect>,
@@ -222,6 +233,9 @@ impl Browser {
             last_active: HashMap::new(),
             groups: Vec::new(),
             peek: None,
+            panel: None,
+            chat_open: false,
+            in_chat: false,
             minimized: false,
             placement: None,
             fullscreen: None,
@@ -239,6 +253,11 @@ impl Browser {
             corners: Vec::new(),
             address_w: Cell::new(200.0),
         }
+    }
+
+    /// 1 with the mouse over `hit`, 2 while it's pressed.
+    fn look(&self, hit: Hit) -> u8 {
+        if self.hover != hit { 0 } else if self.pressed == hit { 2 } else { 1 }
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
@@ -296,7 +315,7 @@ impl Browser {
 
     /// Every tab with its page on screen.
     pub fn shown(&self) -> Vec<TabId> {
-        self.panes().iter().map(|t| t.id).chain(self.peek.as_ref().map(|p| p.tab.id)).collect()
+        self.panes().iter().map(|t| t.id).chain(self.peek.as_ref().map(|p| p.tab.id)).chain(self.panel.as_ref().filter(|_| self.chat_open).map(|p| p.id)).collect()
     }
 
     pub fn group_of(&self, id: TabId) -> Option<GroupId> {
@@ -377,7 +396,7 @@ impl Browser {
         let mut l = Layout {
             dpi, size, sidebar: zero, strip: zero, card: size, bar: zero, page: size, panes: vec![], tiles: vec![], list: zero,
             tabs: vec![], groups: vec![], new_tab: zero, list_len: 0.0, profile: zero, menu: zero, toggle: zero, back: zero, forward: zero,
-            reload: zero, address: zero, shield: zero, extensions: zero, split: zero, get_extension: zero, usage: zero, caption: [zero; 3],
+            reload: zero, address: zero, shield: zero, extensions: zero, split: zero, get_extension: zero, usage: zero, ask: zero, chat: zero, caption: [zero; 3],
             start_box: zero, sites: vec![], assistants: vec![],
         };
         if self.fullscreen.is_some() {
@@ -530,7 +549,11 @@ impl Browser {
         let narrow = l.card.w < 640.0;
         let usage_w = if narrow { 32.0 } else { 80.0 };
         l.usage = Rect::new(r - usage_w, b.y + 6.0, usage_w, 30.0);
-        r = l.usage.x - 4.0;
+        r = l.usage.x - 6.0;
+        // Says what it's hearing while someone talks to it.
+        let ask_w = if narrow { 32.0 } else { VOICE.with_borrow(|v| if v.is_empty() { 64.0 } else { (46.0 + 7.0 * v.chars().count() as f32).clamp(64.0, 250.0) }) };
+        l.ask = Rect::new(r - ask_w, b.y + 6.0, ask_w, 30.0);
+        r = l.ask.x - 4.0;
         let tab = self.active_tab().filter(|t| !t.is_blank());
         if !narrow {
             l.split = btn(r - 30.0);
@@ -555,6 +578,11 @@ impl Browser {
         if apart {
             l.page.y += GAP;
             l.page.h = (l.page.h - GAP).max(0.0);
+        }
+        if self.chat_open {
+            let w = CHAT_W.min((l.page.w / 2.0).round());
+            l.chat = Rect::new(l.page.right() - w, l.page.y, w, l.page.h);
+            l.page.w -= w + if apart { GAP } else { 1.0 };
         }
         let area = l.page;
         let half = (area.h - GAP) / 2.0;
@@ -618,7 +646,7 @@ impl Browser {
         }
         for (r, hit) in [
             (&l.profile, Hit::Profile), (&l.toggle, Hit::Sidebar), (&l.menu, Hit::Menu), (&l.back, Hit::Back), (&l.forward, Hit::Forward),
-            (&l.reload, Hit::Reload), (&l.usage, Hit::Usage), (&l.shield, Hit::Shield), (&l.extensions, Hit::Extensions), (&l.split, Hit::Split),
+            (&l.reload, Hit::Reload), (&l.usage, Hit::Usage), (&l.ask, Hit::Ask), (&l.shield, Hit::Shield), (&l.extensions, Hit::Extensions), (&l.split, Hit::Split),
             (&l.get_extension, Hit::GetExtension),
         ] {
             if on(r) {
@@ -656,6 +684,9 @@ impl Browser {
             if x >= a.card.right() && x < b.card.x && y > a.card.y {
                 return Hit::SplitEdge;
             }
+        }
+        if on(&l.chat) {
+            return Hit::None;
         }
         if let Some(p) = l.panes.iter().find(|p| on(&p.head)) {
             return if head_close(p.head).contains(x, y) { Hit::HeadClose(p.id) } else { Hit::Head(p.id) };
@@ -718,6 +749,8 @@ enum Row<'a> {
 }
 
 thread_local! {
+    /// What the assistant's button says while someone talks to it.
+    static VOICE: RefCell<String> = const { RefCell::new(String::new()) };
     /// How many sites the new tab page has, which the layout needs.
     pub static SITES: Cell<usize> = const { Cell::new(0) };
     /// What each corner window looks like: its size and colour.
@@ -963,6 +996,7 @@ fn into_view(scroll: f32, at: f32, len: f32, view: f32, max: f32) -> f32 {
 pub fn relayout(app: &mut App, hwnd: HWND) {
     SITES.with(|s| s.set(app.sites.len()));
     measure_names(app);
+    VOICE.set(if app.voice.is_listening() { "Listening…".into() } else { app.voice.heard.clone() });
     let settings = app.settings.clone();
     let Some(w) = app.win(hwnd) else { return };
     let mut l = w.layout(&settings);
@@ -988,12 +1022,17 @@ pub fn relayout(app: &mut App, hwnd: HWND) {
         }
     }
 
+    if let Some(web) = w.panel.as_ref().filter(|_| l.chat.w > 0.0).and_then(|p| p.web.as_ref()) {
+        web.set_bounds(l.chat.to_px(l.dpi));
+    }
+
     // Round off the bottom of every card that ends above the window's edge.
     let px = (RADIUS * l.dpi as f32 / 96.0).round() as i32;
     let mut cards = Vec::new();
     if w.fullscreen.is_none() && l.card.bottom() < l.size.h {
         if l.panes.len() > 1 {
             cards.extend(l.panes.iter().map(|p| p.card));
+            cards.extend((l.chat.w > 0.0).then_some(l.chat));
         } else {
             cards.push(l.card);
         }
@@ -1155,6 +1194,14 @@ fn paint(app: &App, w: &Browser, c: &Canvas) {
             paint_page(app, w, tab, p.page, &l, c);
         }
     }
+    if l.chat.w > 0.0 {
+        if apart {
+            c.round(l.chat, RADIUS, t.card);
+        } else {
+            c.fill(Rect::new(l.chat.x - 1.0, l.chat.y, l.chat.w + 1.0, l.chat.h - if l.card.bottom() < l.size.h { RADIUS } else { 0.0 }), t.card);
+            c.fill(Rect::new(l.chat.x - 1.0, l.chat.y, 1.0, l.chat.h), t.line);
+        }
+    }
     paint_toolbar(app, w, &l, bar, c);
 }
 
@@ -1229,8 +1276,8 @@ fn tile_base(t: Theme) -> Color {
 fn paint_sidebar(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
     let t = w.theme;
     paint_profile(app, w, l, c);
-    button(c, l.toggle, glyph::SIDEBAR, w.hover == Hit::Sidebar, true, t);
-    button(c, l.menu, glyph::MORE, w.hover == Hit::Menu, true, t);
+    button(c, l.toggle, glyph::SIDEBAR, w.look(Hit::Sidebar), true, t);
+    button(c, l.menu, glyph::MORE, w.look(Hit::Menu), true, t);
 
     let find = |id: TabId| w.tabs.iter().find(|t| t.id == id);
     for (id, r) in &l.tiles {
@@ -1287,7 +1334,7 @@ fn paint_sidebar(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
 fn paint_strip(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
     let t = w.theme;
     paint_profile(app, w, l, c);
-    button(c, l.menu, glyph::MORE, w.hover == Hit::Menu, true, t);
+    button(c, l.menu, glyph::MORE, w.look(Hit::Menu), true, t);
     if let (Some(a), Some(b)) = (l.tiles.first(), l.tiles.last()) {
         c.round(Rect::new(a.1.x, a.1.y, b.1.right() - a.1.x, a.1.h), 10.0, tile_base(t));
     }
@@ -1318,7 +1365,7 @@ fn paint_strip(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
             }
         }
     });
-    button(c, l.new_tab, glyph::ADD, w.hover == Hit::NewTab, true, t);
+    button(c, l.new_tab, glyph::ADD, w.look(Hit::NewTab), true, t);
 }
 
 fn paint_tab(w: &Browser, tab: &Tab, r: Rect, l: &Layout, c: &Canvas) {
@@ -1391,9 +1438,10 @@ pub fn site_glyph(url: &str) -> &'static str {
     }
 }
 
-fn button(c: &Canvas, r: Rect, glyph: &str, hover: bool, enabled: bool, t: Theme) {
-    if hover && enabled {
-        c.round(r, 8.0, t.hover);
+/// `look` is 1 under the mouse and 2 while pressed.
+fn button(c: &Canvas, r: Rect, glyph: &str, look: u8, enabled: bool, t: Theme) {
+    if look > 0 && enabled {
+        c.round(r, 8.0, if look == 2 { t.text.alpha(0.2) } else { t.hover });
     }
     c.icon(glyph, r, if enabled { t.dim } else { t.text.alpha(0.24) });
 }
@@ -1401,14 +1449,14 @@ fn button(c: &Canvas, r: Rect, glyph: &str, hover: bool, enabled: bool, t: Theme
 fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
     let tab = w.active_tab();
     if l.sidebar.w == 0.0 && l.strip.w == 0.0 {
-        button(c, l.toggle, glyph::SIDEBAR, w.hover == Hit::Sidebar, true, t);
-        button(c, l.menu, glyph::MORE, w.hover == Hit::Menu, true, t);
+        button(c, l.toggle, glyph::SIDEBAR, w.look(Hit::Sidebar), true, t);
+        button(c, l.menu, glyph::MORE, w.look(Hit::Menu), true, t);
     }
     let live = tab.is_some_and(|t| !t.is_blank());
-    button(c, l.back, glyph::BACK, w.hover == Hit::Back, tab.is_some_and(|t| t.can_back), t);
-    button(c, l.forward, glyph::FORWARD, w.hover == Hit::Forward, tab.is_some_and(|t| t.can_forward), t);
+    button(c, l.back, glyph::BACK, w.look(Hit::Back), tab.is_some_and(|t| t.can_back), t);
+    button(c, l.forward, glyph::FORWARD, w.look(Hit::Forward), tab.is_some_and(|t| t.can_forward), t);
     let loading = tab.is_some_and(|t| t.loading);
-    button(c, l.reload, if loading { glyph::STOP } else { glyph::RELOAD }, w.hover == Hit::Reload, live, t);
+    button(c, l.reload, if loading { glyph::STOP } else { glyph::RELOAD }, w.look(Hit::Reload), live, t);
 
     if let Some(tab) = tab.filter(|_| live) {
         // "Group / site / Page title", with the site always strongest.
@@ -1456,7 +1504,7 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
     }
 
     if l.split.w > 0.0 {
-        button(c, l.extensions, glyph::PUZZLE, w.hover == Hit::Extensions, true, t);
+        button(c, l.extensions, glyph::PUZZLE, w.look(Hit::Extensions), true, t);
         if w.hover == Hit::Split {
             c.round(l.split, 8.0, t.hover);
         }
@@ -1471,6 +1519,20 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
     c.icon(glyph::USAGE, Rect::new(l.usage.x + 1.0, l.usage.y, 30.0, 30.0), if alert { ink } else { t.dim });
     if l.usage.w > 40.0 {
         c.text("Usage", Rect::new(l.usage.x + 31.0, l.usage.y, 46.0, 30.0), Font::Body, ink, Align::Left);
+    }
+
+    let live = app.voice.is_listening();
+    let ask = match w.look(Hit::Ask) {
+        _ if live => t.accent.alpha(0.28),
+        2 => t.text.alpha(0.2),
+        1 => t.text.alpha(0.13),
+        _ if w.chat_open => t.accent.alpha(0.2),
+        _ => t.hover,
+    };
+    c.round(l.ask, 9.0, ask);
+    c.icon(if live { glyph::MIC } else { glyph::CHAT }, Rect::new(l.ask.x + 1.0, l.ask.y, 30.0, 30.0), if live { t.text } else { t.dim });
+    if l.ask.w > 40.0 {
+        VOICE.with_borrow(|v| c.text(if v.is_empty() { "Ask" } else { v }, Rect::new(l.ask.x + 31.0, l.ask.y, l.ask.w - 37.0, 30.0), Font::Body, t.text, Align::Left));
     }
 
     let t = if l.strip.w > 0.0 { w.theme } else { t };
@@ -1627,6 +1689,18 @@ fn set_hover(app: &mut App, hwnd: HWND, hit: Hit) {
     }
 }
 
+/// Shows a button going down or coming up, right away.
+fn relight(app: &App, hwnd: HWND, hit: Hit) {
+    let Some(w) = app.windows.iter().find(|w| w.hwnd == hwnd) else { return };
+    let l = w.layout(&app.settings);
+    if let Some(r) = l.lit(hit).filter(|r| r.w > 0.0) {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), Some(&r.inset(-8.0, -8.0).to_px(l.dpi)), false);
+            let _ = UpdateWindow(hwnd);
+        }
+    }
+}
+
 fn track_leave(app: &mut App, hwnd: HWND, non_client: bool) {
     let Some(w) = app.win(hwnd) else { return };
     if !std::mem::replace(&mut w.tracking, true) {
@@ -1686,6 +1760,12 @@ fn on_press(app: &mut App, hwnd: HWND, x: f32, y: f32) {
     (w.dragging, w.over_page) = (false, false);
     w.before_press = w.active;
     unsafe { SetCapture(hwnd) };
+    let button = !matches!(hit, Hit::Tab(_) | Hit::Head(_) | Hit::StartBox);
+    if button {
+        later(move || {
+            app::try_with(|a| relight(a, hwnd, hit));
+        });
+    }
     match hit {
         Hit::Tab(id) | Hit::Head(id) => app.activate(hwnd, id),
         Hit::StartBox => app.run(hwnd, Cmd::Address),
@@ -1700,6 +1780,11 @@ fn on_release(app: &mut App, hwnd: HWND, x: f32, y: f32) {
     let dragged = std::mem::take(&mut w.dragging);
     let over_page = std::mem::take(&mut w.over_page);
     let before = w.before_press.take();
+    if pressed != Hit::None {
+        later(move || {
+            app::try_with(|a| relight(a, hwnd, pressed));
+        });
+    }
     if let (Hit::Tab(id), true) = (pressed, dragged) {
         // Dropped on the page: show it beside what was there.
         if let Some(base) = before.filter(|&b| over_page && b != id) {
@@ -1728,6 +1813,7 @@ fn on_release(app: &mut App, hwnd: HWND, x: f32, y: f32) {
         Hit::GetExtension => Cmd::GetExtension,
         Hit::Split => Cmd::AddMenu,
         Hit::Usage => Cmd::Usage,
+        Hit::Ask => Cmd::Chat,
         Hit::Site(i) => Cmd::OpenSite(i),
         Hit::Assistant(i) => Cmd::Assistant(i),
         Hit::Minimize => {
@@ -1739,6 +1825,16 @@ fn on_release(app: &mut App, hwnd: HWND, x: f32, y: f32) {
         _ => return,
     };
     app.run(hwnd, cmd);
+}
+
+/// Flashes the taskbar button if Frog needs an answer while something else is in front.
+pub fn get_attention(app: &App) {
+    let front = unsafe { GetForegroundWindow() };
+    if let Some(w) = app.windows.iter().find(|w| w.chat_open).filter(|_| !app.windows.iter().any(|w| w.hwnd == front)) {
+        unsafe {
+            let _ = FlashWindowEx(&FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd: w.hwnd, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 3, dwTimeout: 0 });
+        }
+    }
 }
 
 /// Presses Ctrl and a letter in the page, for things only the engine can start.

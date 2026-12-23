@@ -449,7 +449,7 @@ fn quiet(app: &App) -> HashSet<TabId> {
 /// Which tab each main frame belongs to.
 fn main_frames(app: &App) -> HashMap<u32, TabId> {
     let mut tab_of = HashMap::new();
-    for t in app.windows.iter().flat_map(|w| w.tabs.iter().chain(w.peek.iter().map(|p| &p.tab))) {
+    for t in app.windows.iter().flat_map(|w| w.tabs.iter().chain(w.peek.iter().map(|p| &p.tab)).chain(&w.panel)) {
         let mut id = 0;
         if t.web.as_ref().and_then(|w| w.view.cast::<ICoreWebView2_20>().ok()).is_some_and(|v| unsafe { v.FrameId(&mut id) }.is_ok()) {
             tab_of.insert(id, t.id);
@@ -701,7 +701,7 @@ fn page_line(app: &App, ids: &[TabId], u: &Use) -> Line {
     let mut found = Vec::new();
     for w in &app.windows {
         let shown = w.shown();
-        found.extend(w.tabs.iter().chain(w.peek.iter().map(|p| &p.tab)).filter(|t| ids.contains(&t.id)).map(|t| (w.hwnd, shown.contains(&t.id) && !w.minimized, w.private, t)));
+        found.extend(w.tabs.iter().chain(w.peek.iter().map(|p| &p.tab)).chain(&w.panel).filter(|t| ids.contains(&t.id)).map(|t| (w.hwnd, shown.contains(&t.id) && !w.minimized, w.private, t)));
     }
     // Named after the one being looked at, if there is one.
     found.sort_by_key(|f| !f.1);

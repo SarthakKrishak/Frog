@@ -26,7 +26,7 @@ use crate::theme::{Color, Theme};
 use crate::util::{h, host_of, resolve_input, short_host, unix_now};
 use crate::web::{Opener, Shared, Web};
 use crate::window::{self, Browser};
-use crate::{budget, ext, keys, shield, update, usage};
+use crate::{ai, budget, ext, keys, shield, teach, update, usage, voice};
 
 pub type TabId = u32;
 pub type GroupId = u32;
@@ -98,6 +98,10 @@ pub enum Cmd {
     /// Opens one of [`ASSISTANTS`].
     Assistant(usize),
     AiMenu,
+    /// Opens or closes the assistant's panel.
+    Chat,
+    /// Listens while its keys are held.
+    Voice,
     /// Opens a site on the new tab page.
     OpenSite(usize),
     RemoveSite(usize),
@@ -304,6 +308,9 @@ pub struct App {
     pub usage: usage::State,
     pub budget: budget::State,
     pub update: update::State,
+    pub chat: ai::Chat,
+    pub voice: voice::State,
+    pub teach: teach::State,
     /// What became of the last import from another browser.
     pub import_note: String,
     system_dark: bool,
@@ -398,6 +405,9 @@ impl App {
             usage: usage::State::default(),
             budget: budget::State::default(),
             update: update::State::default(),
+            chat: ai::Chat::default(),
+            voice: voice::State::default(),
+            teach: teach::State::default(),
             import_note: String::new(),
             system_dark: window::system_is_dark(),
             env: None,
@@ -438,6 +448,9 @@ impl App {
         let w = self.win(hwnd)?;
         if w.peek.as_ref().is_some_and(|p| p.tab.id == id) {
             return w.peek.as_mut().map(|p| &mut p.tab);
+        }
+        if w.panel.as_ref().is_some_and(|p| p.id == id) {
+            return w.panel.as_mut();
         }
         w.tabs.iter_mut().find(|t| t.id == id)
     }
@@ -659,6 +672,10 @@ impl App {
             self.save_session();
         }
         drop(b);
+        if self.chat.window() == Some(hwnd) {
+            ai::stop(self);
+        }
+        teach::on_window_closed(self, hwnd);
         update::on_window_closed(self, hwnd);
         self.store.save_settings(&self.settings);
         let last = self.windows.is_empty();
@@ -768,7 +785,7 @@ impl App {
         let mut reload = Vec::new();
         for w in &mut self.windows {
             w.peek = None;
-            for t in w.tabs.iter_mut() {
+            for t in w.tabs.iter_mut().chain(&mut w.panel) {
                 t.unload();
             }
             reload.extend(w.shown().into_iter().map(|id| (w.hwnd, id)));
@@ -866,12 +883,23 @@ impl App {
             });
         }
         if !shown {
+            // The size it would have, so it lays itself out as if it were seen.
+            let settings = self.settings.clone();
+            if let Some(l) = self.win(hwnd).map(|w| w.layout(&settings)) {
+                if let Some(web) = self.tab(hwnd, id).and_then(|t| t.web.as_ref()) {
+                    web.set_bounds(l.page.to_px(l.dpi));
+                }
+            }
             self.on_hidden(hwnd, id);
         }
         if let Some(w) = self.win(hwnd) {
             w.raise_corners();
         }
         self.relayout(hwnd);
+        teach::on_page_ready(self, hwnd, id);
+        if self.win(hwnd).is_some_and(|w| w.chat_open && w.panel.as_ref().is_some_and(|p| p.id == id)) {
+            return self.focus_chat(hwnd);
+        }
         ext::sync(self, hwnd);
         if self.popup.is_none() && self.win(hwnd).is_some_and(|w| w.active == Some(id)) {
             self.focus_page(hwnd);
@@ -1067,6 +1095,10 @@ impl App {
         }
         self.start_page(hwnd, id);
         self.relayout(hwnd);
+        if !before.contains(&id) {
+            let url = self.tab(hwnd, id).map(|t| t.url.clone()).unwrap_or_default();
+            teach::on_go(self, hwnd, id, &url);
+        }
         // Hide the old page only once the new one is up, so there's no flash between them.
         for &old in before.iter().filter(|t| !after.contains(t)) {
             if pip && self.tab(hwnd, old).is_some_and(|t| t.audible) {
@@ -1260,11 +1292,84 @@ impl App {
             self.start_page(hwnd, id);
             self.relayout(hwnd);
         } else {
+            teach::on_child(self, hwnd);
             self.activate(hwnd, id);
         }
     }
 
+    /// Loads an address in a tab that's already there.
+    pub fn go(&mut self, hwnd: HWND, id: TabId, url: &str) {
+        self.navigate(hwnd, id, url);
+    }
+
+    /// Has a tab's page ready to be read, without showing it.
+    pub fn wake(&mut self, hwnd: HWND, id: TabId) {
+        let shown = self.is_shown(hwnd, id);
+        self.start_page(hwnd, id);
+        let Some(tab) = self.tab(hwnd, id) else { return };
+        if tab.asleep && !shown {
+            tab.asleep = false;
+            tab.due = Some(Instant::now() + Duration::from_secs(60));
+            if let Some(web) = &tab.web {
+                web.resume();
+            }
+            self.arm_sleeper();
+        }
+    }
+
+    // ---- The assistant's panel -------------------------------------------------------------
+
+    pub fn toggle_chat(&mut self, hwnd: HWND) {
+        if self.win(hwnd).is_some_and(|w| w.chat_open) {
+            self.close_chat(hwnd);
+        } else {
+            self.open_chat(hwnd);
+        }
+    }
+
+    pub fn open_chat(&mut self, hwnd: HWND) {
+        let id = self.new_id();
+        let Some(w) = self.win(hwnd) else { return };
+        w.chat_open = true;
+        let id = w.panel.get_or_insert_with(|| Tab::new(id, "frog://chat/")).id;
+        self.start_page(hwnd, id);
+        self.relayout(hwnd);
+        self.on_shown(hwnd, id);
+        if let Some(w) = self.win(hwnd) {
+            w.raise_corners();
+        }
+        self.focus_chat(hwnd);
+    }
+
+    fn focus_chat(&mut self, hwnd: HWND) {
+        if let Some(web) = self.win(hwnd).and_then(|w| w.panel.as_ref()?.web.as_ref()) {
+            web.focus();
+            web.post_json(r#"{"type":"focus"}"#);
+        }
+    }
+
+    fn close_chat(&mut self, hwnd: HWND) {
+        let Some(w) = self.win(hwnd) else { return };
+        (w.chat_open, w.in_chat) = (false, false);
+        if let Some(web) = w.panel.as_ref().and_then(|p| p.web.as_ref()) {
+            web.set_visible(false);
+        }
+        self.relayout(hwnd);
+        self.focus_page(hwnd);
+        // Kept for a minute, so opening it again takes no time.
+        after(60_000, move || {
+            try_with(|a| {
+                if let Some(w) = a.win(hwnd).filter(|w| !w.chat_open) {
+                    w.panel = None;
+                }
+            });
+        });
+    }
+
     fn navigate(&mut self, hwnd: HWND, id: TabId, url: &str) {
+        if self.win(hwnd).is_some_and(|w| w.active == Some(id)) {
+            teach::on_go(self, hwnd, id, url);
+        }
         let Some(tab) = self.tab(hwnd, id) else { return };
         let internal = url.starts_with("frog:");
         tab.url = url.to_string();
@@ -1466,6 +1571,7 @@ impl App {
     /// The user clicked into one of the pages shown side by side.
     pub fn on_page_focus(&mut self, hwnd: HWND, id: TabId) {
         if let Some(w) = self.win(hwnd) {
+            w.in_chat = w.panel.as_ref().is_some_and(|p| p.id == id);
             if w.active != Some(id) && w.panes().iter().any(|t| t.id == id) {
                 w.active = Some(id);
                 window::update_title(self, hwnd);
@@ -1768,10 +1874,15 @@ impl App {
         // doesn't, since those may never answer.
         let patience = Duration::from_secs(self.settings.sleep_secs as u64 * 2);
         let mut freeze = Vec::new();
+        let used: Vec<TabId> = self.windows.iter().flat_map(|w| &w.tabs).map(|t| t.id).filter(|&id| self.chat.is_using(id) || teach::is_using(self, id)).collect();
         for w in &mut self.windows {
             let hwnd = w.hwnd;
             for t in w.tabs.iter_mut() {
                 if t.due.is_none_or(|d| d > now) {
+                    continue;
+                }
+                if used.contains(&t.id) {
+                    t.due = Some(now + Duration::from_secs(30));
                     continue;
                 }
                 t.due = None;
@@ -1981,6 +2092,10 @@ impl App {
                 let blank = self.active_tab(hwnd).is_none_or(|t| t.is_blank());
                 popup::open_palette(self, hwnd, if blank { popup::Mode::NewTab } else { popup::Mode::Address });
             }
+            Cmd::Back if self.active_tab(hwnd).is_some_and(|t| t.can_back) => {
+                teach::on_back(self, hwnd);
+                on_view(self, &|v| unsafe { let _ = v.GoBack(); })
+            }
             Cmd::Back => on_view(self, &|v| unsafe { let _ = v.GoBack(); }),
             Cmd::Forward => on_view(self, &|v| unsafe { let _ = v.GoForward(); }),
             Cmd::Reload => {
@@ -2137,6 +2252,8 @@ impl App {
             Cmd::GetExtension => ext::fetch(self, hwnd),
             Cmd::AddExtension => ext::install_fetched(self, hwnd),
             Cmd::AiMenu => popup::open_ai_menu(self, hwnd),
+            Cmd::Chat => self.toggle_chat(hwnd),
+            Cmd::Voice => voice::hold(self, hwnd),
             Cmd::Assistant(i) => {
                 if let Some((_, url)) = ASSISTANTS.get(i) {
                     let blank = self.active_tab(hwnd).is_some_and(|t| t.is_blank());
@@ -2187,7 +2304,8 @@ impl App {
     }
 
     pub fn focus_page(&mut self, hwnd: HWND) {
-        if self.popup.is_some() {
+        // Whoever is typing in the chat goes on typing there while pages come and go.
+        if self.popup.is_some() || self.win(hwnd).is_some_and(|w| w.in_chat && w.chat_open) {
             return;
         }
         if let Some(web) = self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
@@ -2212,7 +2330,7 @@ impl App {
             let w = &self.windows[i];
             let (hwnd, theme) = (w.hwnd, self.theme(&w.profile, w.private));
             self.windows[i].set_theme(theme);
-            for web in self.windows[i].tabs.iter().filter_map(|t| t.web.as_ref()) {
+            for web in self.windows[i].tabs.iter().chain(&self.windows[i].panel).filter_map(|t| t.web.as_ref()) {
                 web.set_scheme(&self.settings.appearance);
             }
             self.relayout(hwnd);
@@ -2280,7 +2398,7 @@ impl App {
     /// Lets open settings pages pick up a change made elsewhere.
     pub fn refresh_internal_pages(&mut self) {
         let json = crate::pages::state(self);
-        for t in self.windows.iter().flat_map(|w| w.tabs.iter()) {
+        for t in self.windows.iter().flat_map(|w| w.tabs.iter().chain(&w.panel)) {
             if let Some(web) = t.web.as_ref().filter(|w| w.internal) {
                 web.post_json(&json);
             }

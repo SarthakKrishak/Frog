@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, Result, BOOL};
@@ -124,7 +125,8 @@ impl Web {
         s.SetIsWebMessageEnabled(self.internal)?;
         s.SetAreHostObjectsAllowed(false)?;
         if let Ok(s) = s.cast::<ICoreWebView2Settings4>() {
-            s.SetIsPasswordAutosaveEnabled(true)?;
+            // Never offers to keep an API key as if it were a password.
+            s.SetIsPasswordAutosaveEnabled(!self.internal)?;
             s.SetIsGeneralAutofillEnabled(true)?;
         }
         if let Ok(s) = s.cast::<ICoreWebView2Settings6>() {
@@ -503,6 +505,24 @@ impl Web {
         }
     }
 
+    /// Runs `js` next to [`AGENT`] and hands back what it gives, or nothing if it fails.
+    pub fn agent(&self, js: &str, done: impl FnOnce(Option<Value>) + 'static) {
+        agent(&self.view, js, done);
+    }
+
+    pub fn watch_user(&self, told: impl Fn(String) + 'static) -> Option<Watcher> {
+        Watcher::new(&self.view, told).ok()
+    }
+
+    /// Wakes a page that was put to sleep, without showing it.
+    pub fn resume(&self) {
+        if let Ok(v) = self.view.cast::<ICoreWebView2_3>() {
+            unsafe {
+                let _ = v.Resume();
+            }
+        }
+    }
+
     pub fn profile(&self) -> Option<ICoreWebView2Profile> {
         unsafe { self.view.cast::<ICoreWebView2_13>().ok()?.Profile().ok() }
     }
@@ -562,6 +582,90 @@ impl Web {
                 let _ = v.OpenDefaultDownloadDialog();
             }
         }
+    }
+}
+
+/// Reads and works pages, in a world of its own that the page can't reach into.
+const AGENT: &str = include_str!("../assets/agent.js");
+const WORLD: &str = "frog";
+
+/// Calls the engine's DevTools protocol. `done` gets nothing if it failed.
+fn cdp(view: &ICoreWebView2, method: &str, params: &Value, done: impl FnOnce(Option<Value>) + 'static) {
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, json| {
+        done(r.ok().and_then(|_| serde_json::from_str(&json).ok()));
+        Ok(())
+    }));
+    unsafe {
+        let _ = view.CallDevToolsProtocolMethod(&h(method), &h(&params.to_string()), &handler);
+    }
+}
+
+fn agent(view: &ICoreWebView2, js: &str, done: impl FnOnce(Option<Value>) + 'static) {
+    let done: Rc<RefCell<Option<Box<dyn FnOnce(Option<Value>)>>>> = Rc::new(RefCell::new(Some(Box::new(done))));
+    let give = move |v: Option<Value>| {
+        let f = done.borrow_mut().take();
+        if let Some(f) = f {
+            f(v);
+        }
+    };
+    // A page may hang, or go away before it answers.
+    let late = give.clone();
+    after(20_000, move || late(None));
+    let (view2, js) = (view.clone(), format!("{AGENT};\n{js}"));
+    cdp(view, "Page.getFrameTree", &json!({}), move |tree| {
+        let Some(frame) = tree.map(|t| t["frameTree"]["frame"]["id"].clone()).filter(Value::is_string) else { return give(None) };
+        let view3 = view2.clone();
+        cdp(&view2, "Page.createIsolatedWorld", &json!({ "frameId": frame, "worldName": WORLD }), move |world| {
+            let Some(world) = world.map(|w| w["executionContextId"].clone()).filter(Value::is_number) else { return give(None) };
+            let ask = json!({ "expression": js, "contextId": world, "returnByValue": true, "awaitPromise": true, "userGesture": true });
+            cdp(&view3, "Runtime.evaluate", &ask, move |r| give(r.filter(|r| r["exceptionDetails"].is_null()).map(|r| r["result"]["value"].clone()).filter(|v| !v.is_null())));
+        });
+    });
+}
+
+/// Reports what the user does in a page, for as long as it's kept.
+pub struct Watcher {
+    view: ICoreWebView2,
+    receiver: ICoreWebView2DevToolsProtocolEventReceiver,
+    token: i64,
+    script: Rc<RefCell<Option<Value>>>,
+}
+
+impl Watcher {
+    fn new(view: &ICoreWebView2, told: impl Fn(String) + 'static) -> Result<Self> {
+        let mut token = 0;
+        let receiver = unsafe { view.GetDevToolsProtocolEventReceiver(&h("Runtime.bindingCalled"))? };
+        let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+            let call = args.map(|a| read_pwstr(|p| unsafe { a.ParameterObjectAsJson(p) })).and_then(|j| serde_json::from_str::<Value>(&j).ok());
+            if let Some(step) = call.filter(|c| c["name"] == "frogTell").as_ref().and_then(|c| c["payload"].as_str()) {
+                told(step.to_string());
+            }
+            Ok(())
+        }));
+        unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &mut token)? };
+        let js = "frogAgent.watch(s=>frogTell(JSON.stringify(s)))";
+        let script = Rc::new(RefCell::new(None));
+        let kept = script.clone();
+        cdp(view, "Page.enable", &json!({}), |_| {});
+        cdp(view, "Runtime.enable", &json!({}), |_| {});
+        cdp(view, "Runtime.addBinding", &json!({ "name": "frogTell", "executionContextName": WORLD }), |_| {});
+        cdp(view, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": format!("{AGENT};\n{js}"), "worldName": WORLD }), move |r| *kept.borrow_mut() = r.map(|r| r["identifier"].clone()));
+        agent(view, js, |_| {});
+        Ok(Self { view: view.clone(), receiver, token, script })
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.receiver.remove_DevToolsProtocolEventReceived(self.token);
+        }
+        if let Some(id) = self.script.take() {
+            cdp(&self.view, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": id }), |_| {});
+        }
+        cdp(&self.view, "Runtime.removeBinding", &json!({ "name": "frogTell" }), |_| {});
+        cdp(&self.view, "Runtime.disable", &json!({}), |_| {});
+        cdp(&self.view, "Page.disable", &json!({}), |_| {});
     }
 }
 

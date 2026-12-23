@@ -37,6 +37,8 @@ pub const ACTIONS: &[Action] = &[
     a("reload", "Reload", Cmd::Reload, "Ctrl+R"),
     a("hard-reload", "Reload Without Cache", Cmd::HardReload, "Ctrl+Shift+R"),
     a("usage", "Usage", Cmd::Usage, "Ctrl+Shift+U"),
+    a("ask", "Ask Frog", Cmd::Chat, "Ctrl+Shift+A"),
+    a("voice", "Talk to Frog (hold)", Cmd::Voice, "Ctrl+Shift+Space"),
     a("sidebar", "Toggle Sidebar", Cmd::ToggleSidebar, "Ctrl+Shift+B"),
     a("tabs-on-top", "Switch Tabs Between Top and Side", Cmd::ToggleTabsOnTop, "Ctrl+Shift+Y"),
     a("next-profile", "Next Profile", Cmd::NextProfile, "Ctrl+Shift+P"),

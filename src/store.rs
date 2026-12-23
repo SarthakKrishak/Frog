@@ -50,6 +50,9 @@ pub struct Settings {
     pub archive_hours: u32,
     /// Sites on the new tab page. Empty shows the most visited.
     pub sites: Vec<Site>,
+    /// Which AI provider the assistant uses, and the model picked for each.
+    pub ai_provider: String,
+    pub ai_models: BTreeMap<String, String>,
     /// Links to AI assistants on the new tab page.
     pub ai_links: bool,
     /// Whether the first-run choices have been made.
@@ -89,6 +92,8 @@ impl Default for Settings {
             cpu_limit: 0,
             archive_hours: 0,
             sites: Vec::new(),
+            ai_provider: "claude".into(),
+            ai_models: BTreeMap::new(),
             ai_links: true,
             welcomed: false,
             appearance: "auto".into(),
@@ -248,6 +253,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS bookmarks(url TEXT PRIMARY KEY, title TEXT NOT NULL, folder TEXT NOT NULL, added INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS closed(id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, profile TEXT NOT NULL, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS costs(day INTEGER NOT NULL, model TEXT NOT NULL, usd REAL NOT NULL, tasks INTEGER NOT NULL, PRIMARY KEY(day, model)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS icons(host TEXT PRIMARY KEY, png BLOB NOT NULL) WITHOUT ROWID;",
         )?;
         db.execute("DELETE FROM history WHERE last < ?", [unix_now() - 180 * 86_400])?;
@@ -269,7 +275,8 @@ impl Store {
         let mut s: Session = read_json(&self.dir.join("session.json"));
         // Pages of Frog's own that an older version had.
         for w in &mut s.windows {
-            let gone = |t: &SavedTab| t.url.starts_with("frog://") && crate::pages::content(&t.url).is_none();
+            // The assistant only lives in its panel.
+            let gone = |t: &SavedTab| t.url.starts_with("frog://") && (crate::pages::content(&t.url).is_none() || t.url.starts_with("frog://chat"));
             w.active -= w.tabs.iter().take(w.active).filter(|t| gone(t)).count();
             w.tabs.retain(|t| !gone(t));
             w.active = w.active.min(w.tabs.len().saturating_sub(1));
@@ -479,6 +486,24 @@ impl Store {
         run().unwrap_or_default()
     }
 
+    /// Adds what a request to an AI provider cost, in dollars.
+    pub fn add_ai_cost(&self, model: &str, usd: f64, new_task: bool) {
+        let _ = self.db.execute(
+            "INSERT INTO costs VALUES(?1, ?2, ?3, ?4) ON CONFLICT(day, model) DO UPDATE SET usd = usd + ?3, tasks = tasks + ?4",
+            params![unix_now() / 86_400, model, usd, new_task as i64],
+        );
+    }
+
+    /// Model, dollars and number of tasks over the last `days`, dearest first.
+    pub fn ai_costs(&self, days: i64) -> Vec<(String, f64, i64)> {
+        let Ok(mut q) = self.db.prepare_cached("SELECT model, sum(usd), sum(tasks) FROM costs WHERE day > ? GROUP BY model ORDER BY sum(usd) DESC") else { return vec![] };
+        q.query_map([unix_now() / 86_400 - days], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn ai_cost(&self, days: i64) -> f64 {
+        self.ai_costs(days).iter().map(|c| c.1).sum()
+    }
+
     pub fn forget(&self, url: &str) {
         let _ = self.db.execute("DELETE FROM history WHERE url = ?", [url]);
     }
@@ -557,6 +582,16 @@ mod tests {
         assert_eq!((s.note("n1").as_str(), s.notes()[0].1.as_str()), ("First line\nmore", "First line"));
         s.save_note("n1", " ");
         assert!(s.notes().is_empty());
+    }
+
+    #[test]
+    fn costs_add_up() {
+        let s = store("costs");
+        s.add_ai_cost("a", 0.25, true);
+        s.add_ai_cost("a", 0.5, false);
+        s.add_ai_cost("b", 1.0, true);
+        assert_eq!(s.ai_costs(30), [("b".to_string(), 1.0, 1), ("a".to_string(), 0.75, 1)]);
+        assert_eq!(s.ai_cost(30), 1.75);
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
         "pond.js" => (JS, include_bytes!("../assets/pages/pond.js")),
         "page.js" => (JS, include_bytes!("../assets/pages/page.js")),
         "settings.js" => (JS, include_bytes!("../assets/pages/settings.js")),
+        "chat.css" => ("text/css; charset=utf-8", include_bytes!("../assets/pages/chat.css")),
+        "chat.js" => (JS, include_bytes!("../assets/pages/chat.js")),
         "lists.js" => (JS, include_bytes!("../assets/pages/lists.js")),
         "note.js" => (JS, include_bytes!("../assets/pages/note.js")),
         "welcome.js" => (JS, include_bytes!("../assets/pages/welcome.js")),
@@ -41,6 +43,7 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
             "bookmarks" => (HTML, include_bytes!("../assets/pages/bookmarks.html")),
             "notes" => (HTML, include_bytes!("../assets/pages/notes.html")),
             "note" => (HTML, include_bytes!("../assets/pages/note.html")),
+            "chat" => (HTML, include_bytes!("../assets/pages/chat.html")),
             "extensions" => (HTML, include_bytes!("../assets/pages/extensions.html")),
             "welcome" => (HTML, include_bytes!("../assets/pages/welcome.html")),
             _ => return None,
@@ -86,6 +89,9 @@ pub fn on_message(app: &mut App, hwnd: HWND, id: TabId, text: &str) {
     let Ok(msg) = serde_json::from_str::<Value>(text) else { return };
     let arg = |k: &str| msg[k].as_str().unwrap_or_default().to_string();
     let cmd = arg("cmd");
+    if crate::ai::on_message(app, hwnd, &cmd, &msg) {
+        return;
+    }
     let reply = match cmd.as_str() {
         "state" => state(app),
         "set" => {
@@ -166,6 +172,7 @@ pub fn on_message(app: &mut App, hwnd: HWND, id: TabId, text: &str) {
             state(app)
         }
         "usage" => return app.run(hwnd, Cmd::Usage),
+        "ask" => return app.open_chat(hwnd),
         "check-update" => return update::check(app),
         "update" => return app.run(hwnd, Cmd::Update),
         "welcomed" => {
@@ -200,7 +207,7 @@ mod tests {
 
     #[test]
     fn every_linked_file_exists() {
-        for page in ["settings", "history", "bookmarks", "notes", "note/1a2b", "extensions", "welcome"] {
+        for page in ["settings", "history", "bookmarks", "notes", "note/1a2b", "extensions", "welcome", "chat"] {
             let html = std::str::from_utf8(content(&format!("frog://{page}/")).unwrap().1).unwrap();
             let links: Vec<_> = html
                 .split_whitespace()

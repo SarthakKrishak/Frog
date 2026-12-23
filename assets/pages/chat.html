@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Ask Frog</title>
+<link rel="icon" href="logo.svg"><link rel="stylesheet" href="page.css"><link rel="stylesheet" href="chat.css">
+<body data-page="chat">
+<header>
+  <strong>Ask Frog</strong>
+  <button id="spent" class="quiet" title="What your AI tasks cost in the last 30 days"></button>
+  <button id="new" class="quiet icon" title="New chat" aria-label="New chat">&#xE710;</button>
+  <button id="setup-open" class="quiet icon" title="Model and key" aria-label="Model and key">&#xE713;</button>
+  <button id="close" class="quiet icon" title="Close" aria-label="Close">&#xE8BB;</button>
+</header>
+
+<section id="costs" class="sheet" hidden>
+  <h2>Last 30 days</h2>
+  <div id="cost-list"></div>
+  <p class="note">Worked out from each provider’s price list. Your provider’s own bill is what counts.</p>
+</section>
+
+<section id="setup" class="sheet" hidden>
+  <h2>Your own AI key</h2>
+  <p class="note">Frog talks straight to the provider you pick, and you pay them for what you use. The key is encrypted by Windows and stays on this PC.</p>
+  <div id="providers" role="radiogroup" aria-label="Provider"></div>
+  <form id="key-form">
+    <input id="key" type="password" autocomplete="off" spellcheck="false" aria-label="API key">
+    <button class="main">Save</button>
+  </form>
+  <p class="note" id="key-help"></p>
+  <label id="model-row">Model <select id="model"></select></label>
+</section>
+
+<main id="log" aria-live="polite"></main>
+
+<section id="teaching" hidden>
+  <strong>Frog is watching</strong>
+  <p class="note">Do the task in the page once. Passwords are never kept.</p>
+  <ol id="taught-steps"></ol>
+  <form id="teach-form"><input id="teach-name" maxlength="60" placeholder="Name, such as “check the weather”" aria-label="Name"><button class="main">Save</button><button type="button" id="teach-cancel">Cancel</button></form>
+</section>
+
+<footer>
+  <p id="note" class="note" role="status" hidden></p>
+  <form id="ask">
+    <textarea id="text" rows="1" placeholder="Ask, or tell Frog what to do" aria-label="Message"></textarea>
+    <div>
+      <label class="chip" title="Answer from every tab open in this window"><input type="checkbox" id="tabs">All my tabs</label>
+      <button type="button" id="teach" class="chip" title="Show Frog a task once, so it can repeat it">Teach</button>
+      <span></span>
+      <button type="button" id="mic" class="quiet icon" aria-label="Hold to talk">&#xE720;</button>
+      <button id="send" class="main icon" title="Send" aria-label="Send">&#xE74A;</button>
+    </div>
+  </form>
+</footer>
+<script src="page.js"></script><script src="chat.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod ai;
 mod app;
 mod budget;
 mod card;
@@ -9,18 +10,22 @@ mod field;
 mod import;
 mod gfx;
 mod keys;
+mod keep;
 mod net;
 mod pages;
 mod peek;
 mod popup;
+mod provider;
 mod setup;
 mod shield;
 mod store;
+mod teach;
 mod theme;
 mod update;
 mod usage;
 mod util;
 mod video;
+mod voice;
 mod web;
 mod window;
 
