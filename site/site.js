@@ -60,6 +60,15 @@ addEventListener('load', () => setTimeout(() => {
 
 // ---- Download: what an unsigned file runs into, before it does ------------------------------
 {
+  // Pages made before the newest release still offer the one they knew, with its own checksum.
+  let asked;
+  const latest = () => asked ??= fetch('/api/release').then(r => r.ok ? r.json() : null).then(now => {
+    if (!now) return;
+    const is = { version: now.version, size: `${(now.size / 1e6).toFixed(1)} MB`, sha: now.sha256 };
+    $$('[data-of]').forEach(el => { el.textContent = is[el.dataset.of]; });
+    $$('a[href^="https:"][href$="/FrogSetup.exe"]').forEach(a => { a.href = a.href.replace(/\/v[^/]+(?=\/FrogSetup\.exe$)/, `/v${now.version}`); });
+  }).catch(() => {});
+  if ($('.facts')) latest();
   const box = $('#get');
   if (box?.showModal) {
     const title = $('#get-title'), text = $('#get-text'), go = $('#get-go');
@@ -67,7 +76,7 @@ addEventListener('load', () => setTimeout(() => {
     const was = /Windows/.test(navigator.userAgent) ? [title.textContent, text.textContent] : ['Frog runs on Windows PCs', 'Open this page on a PC with Windows 10 or 11 to install it. Frog isn\'t code-signed yet, so Windows may warn you or hold it back there. You can go ahead as shown here. Signing is coming soon.'];
     $$('[data-get]').forEach(a => a.addEventListener('click', e => {
       if (e.ctrlKey || e.shiftKey || e.metaKey) return;
-      e.preventDefault(); [title.textContent, text.textContent] = was; $('span', go).textContent = 'Download anyway'; box.showModal();
+      e.preventDefault(); latest(); [title.textContent, text.textContent] = was; $('span', go).textContent = 'Download anyway'; box.showModal();
     }));
     go.addEventListener('click', () => { title.textContent = 'Frog is on its way'; text.textContent = 'Open FrogSetup.exe from your Downloads folder. If you\'re warned or blocked, this is what to choose.'; $('span', go).textContent = 'Download again'; });
     box.addEventListener('click', e => { if (e.target === box) box.close(); });

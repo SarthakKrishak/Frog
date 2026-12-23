@@ -38,8 +38,12 @@ node tools/bump.mjs 0.2.0     # sets the number and starts a changelog entry
 
 Fill in the entry in `site/changelog.html`, commit and push to the main branch. GitHub Actions
 (`.github/workflows/release.yml`) then runs the unit tests, builds the installer, publishes it as a GitHub
-release and puts the website on GitHub Pages. Pushes that don't change the version only update the
-website.
+release. Pushes that don't change the version only update the website.
+
+Vercel puts the website online on every push to the main branch, as `vercel.json` says. Its build runs
+`node tools/site.mjs --released`, which fills in the version, size and checksum of the newest release and
+links to its installer on GitHub. A new release is ready some minutes after its push, so the pages also
+ask `api/release.mjs` which one to offer.
 
 Installed copies ask that repository for a newer version 10 seconds after they start and every four
 hours, and show a toast with the entry's title. After "Update" they download the installer, check
@@ -49,7 +53,7 @@ unsent typing or a private window, they ask first.
 This needs two things, once:
 
 - The repository must be public. Installed copies have no login, so they can't see private releases.
-- In the repository's Settings, under Pages, set the source to "GitHub Actions".
+- To set up Vercel, import the repository there and deploy it with the settings it suggests.
 
 A build learns its repository from `GITHUB_REPOSITORY`, or `FROG_REPO=owner/name` when built by
 hand. Without either it never looks for updates. The checksum guards against damaged downloads; the

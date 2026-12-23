@@ -27,8 +27,8 @@
   <p id="get-text">Frog isn't code-signed yet, so Windows doesn't recognise who made it. You may see a warning, or it may be held back. You can go ahead as shown here. Signing is coming soon.</p>
 {{warnings}}
   <p class="aside">On a work PC, or with Smart App Control on, Windows may not offer that choice. If so, please wait for the signed version.</p>
-  <div class="go"><a class="btn" id="get-go" href="FrogSetup.exe" download><svg width="15" height="15" aria-hidden="true"><use href="#i-down"/></svg><span>Download anyway</span></a><form method="dialog"><button class="btn plainly">Not now</button></form><small>Version {{version}}, {{size}}</small></div>
-  <details><summary>Check that the file is ours</summary><p>Its SHA-256 should be <code>{{sha}}</code>. In PowerShell: <code>Get-FileHash FrogSetup.exe</code></p></details>
+  <div class="go"><a class="btn" id="get-go" href="FrogSetup.exe" download><svg width="15" height="15" aria-hidden="true"><use href="#i-down"/></svg><span>Download anyway</span></a><form method="dialog"><button class="btn plainly">Not now</button></form><small>Version <span data-of="version">{{version}}</span>, <span data-of="size">{{size}}</span></small></div>
+  <details><summary>Check that the file is ours</summary><p>Its SHA-256 should be <code data-of="sha">{{sha}}</code>. In PowerShell: <code>Get-FileHash FrogSetup.exe</code></p></details>
 </dialog>
 <!--== warnings ==-->
 <ol class="warn">
