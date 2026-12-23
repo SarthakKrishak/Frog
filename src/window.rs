@@ -580,7 +580,8 @@ impl Browser {
             l.page.h = (l.page.h - GAP).max(0.0);
         }
         if self.chat_open {
-            let w = CHAT_W.min((l.page.w / 2.0).round());
+            // Half of the page at most, but in a small window enough for its buttons.
+            let w = CHAT_W.min((l.page.w / 2.0).max((l.page.w * 0.68).min(300.0)).round());
             l.chat = Rect::new(l.page.right() - w, l.page.y, w, l.page.h);
             l.page.w -= w + if apart { GAP } else { 1.0 };
         }

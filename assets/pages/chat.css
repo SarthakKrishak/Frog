@@ -2,11 +2,15 @@
 html { height: 100%; scroll-padding: 0; }
 body { max-width: none; height: 100%; padding: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13.5px; }
 header { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); }
-header strong { flex: 1; font: 400 19px/1.2 var(--serif); letter-spacing: -.02em; }
+header strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 400 19px/1.2 var(--serif); letter-spacing: -.02em; }
 button.quiet { background: none; box-shadow: none; min-height: 30px; padding: 4px 9px; border-radius: 8px; color: var(--dim); }
 button.quiet:hover { background: var(--fill); color: var(--text); }
 button.quiet:active, .chip:active { background: color-mix(in srgb, var(--text) 16%, transparent); }
 .icon { font: 14px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets" !important; width: 30px; padding: 0 !important; }
+#close { font-size: 10px !important; }
+a { color: var(--accent); }
+.icon { flex: none; }
+.chip { white-space: nowrap; }
 #spent { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .sheet { flex: none; max-height: 70%; overflow: auto; padding: 14px 16px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
@@ -31,7 +35,6 @@ form button.main { font-size: 13.5px; min-height: 36px; padding: 6px 14px; borde
 .frog p, .frog ul, .frog ol, .frog pre { margin: 0 0 9px; }
 .frog ul, .frog ol { padding-left: 20px; } .frog li + li { margin-top: 3px; }
 .frog h3 { font: 600 14px/1.4 inherit; font-size: 14px; margin: 12px 0 5px; }
-.frog a { color: var(--accent); }
 .frog code { font: 12.5px Consolas, monospace; background: var(--fill); border-radius: 5px; padding: 1px 5px; }
 .frog pre { background: var(--fill); border-radius: 10px; padding: 10px 12px; overflow: auto; } .frog pre code { background: none; padding: 0; }
 .frog table { border-collapse: collapse; font-size: 12.5px; margin: 0 0 9px; display: block; overflow: auto; } .frog td, .frog th { border: 1px solid var(--line); padding: 5px 8px; text-align: left; }
@@ -56,13 +59,14 @@ form button.main { font-size: 13.5px; min-height: 36px; padding: 6px 14px; borde
 .lessons { text-align: left; margin-top: 18px; }
 .lessons > strong { font-size: 12.5px; color: var(--dim); font-weight: 600; }
 .lessons div { display: flex; align-items: center; gap: 4px; }
-.lessons div button:first-child { flex: 1; }
+.lessons div button { width: auto; flex: none; }
+.lessons div button:first-child { flex: 1; min-width: 0; }
 
 #teaching { flex: none; margin: 0 12px 10px; padding: 12px 14px; border-radius: 14px; background: var(--raised); box-shadow: 0 0 0 2px var(--accent); }
 #taught-steps { margin: 8px 0 0; padding-left: 20px; max-height: 170px; overflow: auto; font-size: 12.5px; }
 #teach-form { margin: 10px 0 0; }
 
-footer { flex: none; padding: 0 12px 12px; }
+footer { flex: none; display: block; margin: 0; padding: 0 12px 12px; font-size: inherit; color: inherit; }
 #note { padding: 0 6px 8px; }
 #ask { background: var(--raised); box-shadow: var(--lift); border-radius: 16px; padding: 4px; }
 #ask:focus-within { box-shadow: 0 0 0 2px var(--accent); }
@@ -76,3 +80,11 @@ footer { flex: none; padding: 0 12px 12px; }
 .chip:has(:focus-visible) { outline: 2px solid var(--accent); }
 #send { width: 32px; min-height: 32px; border-radius: 10px; }
 #mic.on { background: color-mix(in srgb, var(--accent) 34%, transparent); color: var(--text); }
+
+/* A small window. */
+@media (max-width: 320px) {
+  header { padding-left: 12px; gap: 0; } header strong { font-size: 17px; } #spent { padding: 4px 6px; }
+  .sheet, #log { padding-left: 12px; padding-right: 12px; } #providers button { padding: 6px 2px; min-width: 0; font-size: 13px; }
+  footer { padding: 0 8px 8px; } #teaching { margin: 0 8px 8px; } #teach-form { flex-wrap: wrap; } #teach-form input { flex: 1 0 100%; } #teach-form button { flex: 1; }
+  .chip { font-size: 12px; padding-left: 8px !important; padding-right: 8px !important; }
+}

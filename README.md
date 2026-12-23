@@ -87,6 +87,15 @@ eighth of the memory, between 600 MB and 2 GB. CPU is a share of the whole compu
 the private working set, as in Task Manager. The panel measures every second while it is open.
 Closed, Frog checks every 10 seconds, or every minute while minimized.
 
+**CPU budget**, in the settings, caps what Frog takes. Windows job objects hold heavy pages back,
+background ones first, and let go once they are calm.
+
+**Ask Frog** is a chat beside the page. It calls Claude, OpenAI or Gemini directly with the user's own
+key, which Windows encrypts for their account. `src/provider.rs` has each provider's protocol and prices,
+`src/ai.rs` the tools and the rules for what Frog asks first, and `assets/agent.js` reads and works pages from
+an isolated world. `src/teach.rs` repeats tasks shown once, and `src/voice.rs` uses the speech recognition
+in Windows while a key is held. `node tools/e2e-ai.mjs` checks all of it against a stand-in provider.
+
 A page you are looking at costs about what it costs in any Chromium browser, minus its ads.
 
 ## Source

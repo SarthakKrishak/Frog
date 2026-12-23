@@ -118,3 +118,14 @@ dialog { width: min(720px, 100% - 32px); max-height: calc(100dvh - 32px); paddin
   .band { padding: 128px 24px 72px; } .news, .log article { grid-template-columns: 1fr; } .log article > * { grid-column: 1; } .log time { grid-row: auto; margin-bottom: 18px; } .facts dl { grid-template-columns: 1fr; } .facts dd { padding-top: 0; border: 0; } .facts dt { padding-bottom: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }
+
+/* Ask Frog and Teach, in the features */
+.scene:has(> .talk, > .lesson) { display: grid; place-items: center; padding: 18px; }
+.scene > .talk { position: static; inset: auto; padding: 18px 20px; display: grid; gap: 10px; justify-items: start; width: min(440px, 100%); height: auto; margin: 0; font-size: 14px; text-align: left; background: #fff; color: #14201a; border-radius: 18px; }
+.talk p { margin: 0; } .talk .me { justify-self: end; padding: 8px 13px; border-radius: 15px 15px 5px 15px; background: #d5e8a9; color: #14201a; }
+.talk .did, .talk small { opacity: .68; font-size: 12.5px; }
+.sure { display: flex; align-items: center; gap: 7px; width: 100%; padding: 9px 10px 9px 13px; border-radius: 12px; box-shadow: 0 0 0 1px #14201a1f; }
+.sure span { flex: 1; } .sure i { font-style: normal; font-weight: 600; padding: 5px 13px; border-radius: 9px; box-shadow: 0 0 0 1px #14201a24; } .sure span + i { color: #fff; background: linear-gradient(#2f9148, #1f7436); }
+.lesson { list-style: none; counter-reset: n; margin: 0; padding: 0; display: grid; gap: 8px; width: min(230px, 100%); font-size: 14px; }
+.lesson li { counter-increment: n; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; background: #fff; color: #14201a; box-shadow: 0 0 0 1px #14201a14, 0 6px 16px -10px #06180f59; }
+.lesson li::before { content: counter(n); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 11px; background: #d5e8a9; font-weight: 600; font-size: 12px; }

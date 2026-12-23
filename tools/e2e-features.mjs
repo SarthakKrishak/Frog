@@ -110,6 +110,21 @@ try {
     await ask('frog://settings', '$("imports").querySelector("button").click()');
     await until('note', () => ask('frog://settings', '$("import-note").textContent.includes("1 new bookmarks and 1 new")'));
   });
+  await check('bookmarks move between lily pads and pads get new names', async () => {
+    await go('frog://bookmarks');
+    const pads = () => ask('frog://bookmarks', '[...document.querySelectorAll(".pad")].map(p => p.dataset.folder).join()');
+    await until('the pad', async () => (await pads()).includes('Ponds'));
+    await ask('frog://bookmarks', 'move("https://pond.example/", "Still water")');
+    await until('the new pad', async () => (await pads()).includes('Still water'));
+    // The page shows a change just before Frog has written it.
+    const saved = name => until(name + ' saved', async () => {
+      const db = new DatabaseSync(join(dir, 'history.db'), { readOnly: true });
+      try { return db.prepare("SELECT folder FROM bookmarks WHERE url = 'https://pond.example/'").get().folder === name; } finally { db.close(); }
+    });
+    await saved('Still water');
+    await ask('frog://bookmarks', 'send("rename-folder", { from: "Still water", to: "Calm water" })');
+    await saved('Calm water');
+  });
   await check('shortcut clashes are flagged', async () => {
     await ask('frog://settings', "set('shortcuts', { usage: 'Ctrl+T' })");
     await until('flag', () => ask('frog://settings', 'document.querySelectorAll(".clash").length === 2'));

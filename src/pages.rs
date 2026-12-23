@@ -132,7 +132,7 @@ pub fn on_message(app: &mut App, hwnd: HWND, id: TabId, text: &str) {
         }
         "open" => {
             let url = arg("url");
-            let own = ["frog://note/", "frog://notes", "frog://settings", "frog://extensions"].iter().any(|p| url.starts_with(p));
+            let own = ["frog://bookmarks", "frog://note/", "frog://notes", "frog://settings", "frog://extensions"].iter().any(|p| url.starts_with(p));
             return if url.starts_with("http://") || url.starts_with("https://") || own { app.open_url(hwnd, &url, Target::NewTab) };
         }
         "extension" => {
