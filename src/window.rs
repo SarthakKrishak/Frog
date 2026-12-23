@@ -18,7 +18,7 @@ use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::app::{self, App, Cmd, GroupCmd, GroupId, Tab, TabCmd, TabId, Target};
+use crate::app::{self, App, ASSISTANTS, Cmd, GroupCmd, GroupId, Tab, TabCmd, TabId, Target};
 use crate::dispatch::{after, cancel, later};
 use crate::gfx::{paint_corner, Align, Canvas, Font, Rect};
 use crate::peek::Peek;
@@ -78,6 +78,7 @@ pub mod glyph {
     pub const STAR: &str = "\u{E734}";
     pub const STAR_FULL: &str = "\u{E735}";
     pub const NOTE: &str = "\u{E70B}";
+    pub const CHAT: &str = "\u{E8BD}";
     pub const PLAY: &str = "\u{E768}";
     pub const PAUSE: &str = "\u{E769}";
     pub const POP_OUT: &str = "\u{E8A7}";
@@ -126,6 +127,7 @@ pub enum Hit {
     SplitEdge,
     StartBox,
     Site(usize),
+    Assistant(usize),
     Retry,
 }
 
@@ -204,6 +206,7 @@ pub struct Layout {
     caption: [Rect; 3],
     pub start_box: Rect,
     sites: Vec<Rect>,
+    assistants: Vec<Rect>,
 }
 
 impl Browser {
@@ -372,7 +375,7 @@ impl Browser {
             dpi, size, sidebar: zero, strip: zero, card: size, bar: zero, page: size, panes: vec![], tiles: vec![], list: zero,
             tabs: vec![], groups: vec![], new_tab: zero, list_len: 0.0, profile: zero, menu: zero, toggle: zero, back: zero, forward: zero,
             reload: zero, address: zero, shield: zero, extensions: zero, split: zero, get_extension: zero, usage: zero, caption: [zero; 3],
-            start_box: zero, sites: vec![],
+            start_box: zero, sites: vec![], assistants: vec![],
         };
         if self.fullscreen.is_some() {
             l.panes = self.active.map(|id| PaneRect { id, card: size, head: zero, page: size }).into_iter().collect();
@@ -579,7 +582,15 @@ impl Browser {
         l.start_box = Rect::new((start.x + (start.w - w) / 2.0).round(), (start.y + (start.h * 0.34).max(110.0)).round(), w, 56.0);
         if self.active_tab().is_some_and(|t| t.is_blank()) && !self.private {
             let cols = ((w + 12.0) / 90.0).floor().clamp(1.0, 8.0) as usize;
-            let y = l.start_box.bottom() + 26.0;
+            let mut y = l.start_box.bottom() + 26.0;
+            if s.ai_links && w > 200.0 {
+                // Just their icons where there's no room for names.
+                let n = ASSISTANTS.len() as f32;
+                let each = if w >= n * 112.0 { ((w + 8.0) / n - 8.0).min(118.0) } else { 40.0 };
+                let from = start.x + (start.w - n * (each + 8.0) + 8.0) / 2.0;
+                l.assistants = (0..ASSISTANTS.len()).map(|i| Rect::new((from + i as f32 * (each + 8.0)).round(), y - 8.0, each, 36.0)).filter(|r| r.bottom() < start.bottom() - 30.0).collect();
+                y += 48.0;
+            }
             let n = SITES.with(|s| s.get());
             for i in 0..n {
                 let (row, col) = (i / cols, i % cols);
@@ -651,6 +662,9 @@ impl Browser {
         }
         if let Some(i) = l.sites.iter().position(on) {
             return Hit::Site(i);
+        }
+        if let Some(i) = l.assistants.iter().position(on) {
+            return Hit::Assistant(i);
         }
         if let Some(p) = l.panes.iter().find(|p| on(&p.page)) {
             let crashed = self.tabs.iter().any(|t| t.id == p.id && t.crashed);
@@ -993,7 +1007,7 @@ pub struct Pond {
     picture: ID2D1Bitmap,
     size: (u32, u32),
     /// Theme, private and dark.
-    look: (String, bool, bool),
+    look: (String, bool, bool, u8),
     timer: Option<usize>,
 }
 
@@ -1007,7 +1021,7 @@ fn keep_pond(app: &mut App, hwnd: HWND, l: &Layout) {
     let Some(w) = app.windows.iter().find(|w| w.hwnd == hwnd && blank(w)) else { return };
     let r = if l.panes.len() > 1 { l.panes.iter().find(|p| w.tabs.iter().any(|t| t.id == p.id && t.is_blank())).map_or(l.card, |p| p.page) } else { l.card }.to_px(l.dpi);
     let size = ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
-    let look = (app.profile_of(&w.profile).map(|p| p.theme.clone()).unwrap_or_default(), w.private, w.theme.dark);
+    let look = (app.profile_of(&w.profile).map(|p| p.theme.clone()).unwrap_or_default(), w.private, w.theme.dark, app.settings.intensity);
     if let Some(p) = &mut app.pond {
         if p.look == look && p.size == size {
             return;
@@ -1029,7 +1043,7 @@ fn keep_pond(app: &mut App, hwnd: HWND, l: &Layout) {
         }
     }
     let light = if w.private { 0.62 } else if w.theme.dark { 0.7 } else { 1.0 };
-    match app.gfx.photo(include_bytes!("../assets/pond.jpg"), size.0, size.1, Theme::pond(&look.0, look.1), light, if l.panes.len() > 1 { 0 } else { l.dpi }) {
+    match app.gfx.photo(include_bytes!("../assets/pond.jpg"), size.0, size.1, Theme::pond(&look.0, look.1, look.3), light, if l.panes.len() > 1 { 0 } else { l.dpi }) {
         Ok(picture) => app.pond = Some(Pond { picture, size, look, timer: None }),
         Err(_) => app.pond = None,
     }
@@ -1448,6 +1462,32 @@ fn paint_start(app: &App, w: &Browser, page: Rect, l: &Layout, active: bool, c: 
     let hint = format!("Search {} or enter an address", app.settings.search_name());
     c.text(&hint, Rect::new(b.x + 50.0, b.y, b.w - 64.0, b.h), Font::Input, paper.dim, Align::Left);
 
+    for (i, (r, (name, _))) in l.assistants.iter().zip(&ASSISTANTS).enumerate() {
+        let over = w.hover == Hit::Assistant(i);
+        c.lift(*r, 18.0, if over { 2.0 } else { 1.0 });
+        c.round(*r, 18.0, paper.card);
+        if over || paper.dark {
+            c.outline(*r, 18.0, if over { paper.accent } else { paper.line });
+        }
+        let named = r.w > 60.0;
+        let icon = app.ai_icons.get(i).and_then(|i| i.as_ref());
+        let mark = if named { Rect::new(r.x + 11.0, r.y + 9.0, 18.0, 18.0) } else { r.center(18.0, 18.0) };
+        match icon {
+            Some(icon) => c.image(icon, mark, 1.0),
+            // Two letters tell them apart where there are no names.
+            None if !named => {
+                c.text(&name[..2], *r, Font::Strong, paper.accent, Align::Center);
+            }
+            None => {
+                c.round(mark, 6.0, paper.accent.alpha(0.16));
+                c.text(&name[..1], mark, Font::Small, paper.accent, Align::Center);
+            }
+        }
+        if named {
+            c.text(name, Rect::new(r.x + 36.0, r.y, r.w - 42.0, r.h), Font::Body, paper.text, Align::Left);
+        }
+    }
+
     for (i, (r, (site, icon))) in l.sites.iter().zip(&app.sites).enumerate() {
         let tile = Rect::new(r.x + 19.0, r.y + 6.0, 52.0, 52.0);
         let over = w.hover == Hit::Site(i);
@@ -1625,6 +1665,7 @@ fn on_release(app: &mut App, hwnd: HWND, x: f32, y: f32) {
         Hit::Split => Cmd::AddMenu,
         Hit::Usage => Cmd::Usage,
         Hit::Site(i) => Cmd::OpenSite(i),
+        Hit::Assistant(i) => Cmd::Assistant(i),
         Hit::Minimize => {
             return later(move || unsafe {
                 let _ = ShowWindow(hwnd, SW_MINIMIZE);

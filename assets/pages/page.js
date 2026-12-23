@@ -48,7 +48,8 @@ function fillControls(settings) {
   }
 }
 for (const e of document.querySelectorAll('[data-key]')) {
-  e.addEventListener('change', () => send('set', { key: e.dataset.key, value: e.type === 'checkbox' ? e.checked : 'number' in e.dataset ? Number(e.value) : e.value }));
+  // Sliders show what they do while they move.
+  e.addEventListener(e.type === 'range' ? 'input' : 'change', () => send('set', { key: e.dataset.key, value: e.type === 'checkbox' ? e.checked : 'number' in e.dataset ? Number(e.value) : e.value }));
 }
 
 const importButtons = state => state.imports.map(i => {

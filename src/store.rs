@@ -48,6 +48,8 @@ pub struct Settings {
     pub archive_hours: u32,
     /// Sites on the new tab page. Empty shows the most visited.
     pub sites: Vec<Site>,
+    /// Links to AI assistants on the new tab page.
+    pub ai_links: bool,
     /// Whether the first-run choices have been made.
     pub welcomed: bool,
     /// `auto`, `light` or `dark`.
@@ -84,6 +86,7 @@ impl Default for Settings {
             video_saver: true,
             archive_hours: 0,
             sites: Vec::new(),
+            ai_links: true,
             welcomed: false,
             appearance: "auto".into(),
             search: "google".into(),

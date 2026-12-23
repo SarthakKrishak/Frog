@@ -600,6 +600,13 @@ pub fn open_more_menu(app: &mut App, owner: HWND) {
     ]);
 }
 
+pub fn open_ai_menu(app: &mut App, owner: HWND) {
+    let settings = app.settings.clone();
+    let Some(l) = app.win(owner).map(|w| w.layout(&settings)) else { return };
+    let rows = crate::app::ASSISTANTS.iter().enumerate().map(|(i, a)| item(glyph::CHAT, a.0, Cmd::Assistant(i))).collect();
+    open_menu(app, owner, l.menu.x, l.menu.bottom() + 4.0, 230.0, rows);
+}
+
 pub fn open_group_menu(app: &mut App, owner: HWND, id: GroupId, x: f32, y: f32) {
     let Some(g) = app.win(owner).and_then(|w| w.groups.iter().find(|g| g.id == id).cloned()) else { return };
     let on = |c| Cmd::OnGroup(id, c);
@@ -662,6 +669,7 @@ pub fn open_main_menu(app: &mut App, owner: HWND) {
         item(if marked { glyph::STAR_FULL } else { glyph::STAR }, if marked { "Remove Bookmark" } else { "Bookmark Page" }, Cmd::Bookmark),
         item(glyph::PUZZLE, "Extensions", Cmd::Extensions),
         item(glyph::USAGE, "Usage", Cmd::Usage),
+        item(glyph::CHAT, "AI Assistants…", Cmd::AiMenu),
         Row::Line,
         item(glyph::SIDEBAR, if top { "Tabs in Sidebar" } else { "Tabs on Top" }, Cmd::ToggleTabsOnTop),
         item(glyph::RIGHT, "More…", Cmd::MoreMenu),

@@ -51,6 +51,11 @@ pub const ACTIONS: &[Action] = &[
     a("note", "New Note", Cmd::NewNote, "Ctrl+Shift+M"),
     a("pop-out", "Pop Out Video", Cmd::PopOut, "Ctrl+Shift+V"),
     a("copy-tabs", "Copy Tabs as Markdown", Cmd::CopyTabs, ""),
+    a("claude", "Open Claude", Cmd::Assistant(0), ""),
+    a("chatgpt", "Open ChatGPT", Cmd::Assistant(1), ""),
+    a("gemini", "Open Gemini", Cmd::Assistant(2), ""),
+    a("perplexity", "Open Perplexity", Cmd::Assistant(3), ""),
+    a("copilot", "Open Copilot", Cmd::Assistant(4), ""),
     a("settings", "Settings", Cmd::Settings, "Ctrl+,"),
     a("fullscreen", "Full Screen", Cmd::Fullscreen, "F11"),
 ];

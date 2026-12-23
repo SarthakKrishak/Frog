@@ -95,10 +95,22 @@ pub enum Cmd {
     GetExtension,
     /// Installs the fetched one, after the user has agreed.
     AddExtension,
+    /// Opens one of [`ASSISTANTS`].
+    Assistant(usize),
+    AiMenu,
     /// Opens a site on the new tab page.
     OpenSite(usize),
     RemoveSite(usize),
 }
+
+/// AI assistants to open with one click.
+pub const ASSISTANTS: [(&str, &str); 5] = [
+    ("Claude", "https://claude.ai/new"),
+    ("ChatGPT", "https://chatgpt.com/"),
+    ("Gemini", "https://gemini.google.com/app"),
+    ("Perplexity", "https://www.perplexity.ai/"),
+    ("Copilot", "https://copilot.microsoft.com/"),
+];
 
 /// What to show beside the current page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -286,6 +298,8 @@ pub struct App {
     pub pond: Option<window::Pond>,
     /// The new tab page's sites with their icons.
     pub sites: Vec<(Site, Option<ID2D1Bitmap>)>,
+    /// Icons of [`ASSISTANTS`] that have been visited.
+    pub ai_icons: Vec<Option<ID2D1Bitmap>>,
     pub ext: ext::State,
     pub usage: usage::State,
     pub update: update::State,
@@ -365,6 +379,7 @@ impl App {
             hop_queued: false,
             pond: None,
             sites: Vec::new(),
+            ai_icons: Vec::new(),
             ext: ext::State::default(),
             usage: usage::State::default(),
             update: update::State::default(),
@@ -1566,6 +1581,7 @@ impl App {
     pub fn load_sites(&mut self) {
         let sites = if self.settings.sites.is_empty() { self.store.top_sites(8) } else { self.settings.sites.clone() };
         self.sites = sites.into_iter().map(|s| (s.clone(), self.find_icon(host_of(&s.url)))).collect();
+        self.ai_icons = ASSISTANTS.iter().map(|a| self.find_icon(host_of(a.1))).collect();
     }
 
     /// Puts away tabs that weren't looked at for the chosen time. They stay in the history page.
@@ -2093,6 +2109,13 @@ impl App {
             Cmd::OpenExtension(i) => ext::open_popup(self, hwnd, i),
             Cmd::GetExtension => ext::fetch(self, hwnd),
             Cmd::AddExtension => ext::install_fetched(self, hwnd),
+            Cmd::AiMenu => popup::open_ai_menu(self, hwnd),
+            Cmd::Assistant(i) => {
+                if let Some((_, url)) = ASSISTANTS.get(i) {
+                    let blank = self.active_tab(hwnd).is_some_and(|t| t.is_blank());
+                    self.open_url(hwnd, url, if blank { Target::Current } else { Target::NewTab });
+                }
+            }
             Cmd::OpenSite(i) => {
                 if let Some(url) = self.sites.get(i).map(|s| s.0.url.clone()) {
                     self.open_url(hwnd, &url, Target::Current);

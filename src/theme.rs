@@ -91,7 +91,9 @@ impl Theme {
         let tint = |c: u32| if private { rgb(c) } else { plain.mix(rgb(c), intensity.min(100) as f32 / 100.0) };
         // In the dark, pages and menus keep a trace of the frame's colour. In the light they're paper.
         let (card, ink) = if dark { (rgb(0x131614).mix(tint(bottom), 0.55), rgb(0xF1F5EF)) } else { (rgb(0xFBFAF5), rgb(0x14201A)) };
-        let strong = rgb(if private { 0x6B45BF } else { palette.2[2] });
+        // Buttons and other accents fade along with the frame, down to the greys of Graphite.
+        let fade = |c: u32, grey: u32| if private { rgb(c) } else { rgb(grey).mix(rgb(c), intensity.min(100) as f32 / 100.0) };
+        let strong = if private { rgb(0x6B45BF) } else { fade(palette.2[2], 0x3D4340) };
         Self {
             dark,
             top: tint(top),
@@ -101,7 +103,7 @@ impl Theme {
             dim: ink.alpha(0.6),
             hover: ink.alpha(if dark { 0.09 } else { 0.065 }),
             line: ink.alpha(if dark { 0.13 } else { 0.10 }),
-            accent: rgb(accent),
+            accent: fade(accent, if dark { 0xD2D8D5 } else { 0x3D4340 }),
             tab: if dark { rgb(0xFFFFFF).alpha(0.14) } else { rgb(0xFFFFFF) },
             main: (strong.mix(rgb(0xFFFFFF), 0.10), strong.mix(rgb(0), 0.12)),
         }
@@ -123,8 +125,8 @@ impl Theme {
     }
 
     /// How far to turn the hues of the pond's picture, in degrees, and how colourful it is.
-    pub fn pond(key: &str, private: bool) -> (f32, f32) {
-        match key {
+    pub fn pond(key: &str, private: bool, intensity: u8) -> (f32, f32) {
+        let (turn, colour) = match key {
             _ if private => (130.0, 0.75),
             "pond" => (35.0, 1.0),
             "dawn" => (-75.0, 0.85),
@@ -134,7 +136,10 @@ impl Theme {
             "lilac" => (135.0, 0.85),
             "graphite" => (0.0, 0.12),
             _ => (0.0, 1.0),
-        }
+        };
+        // Never quite grey, so it still reads as water.
+        let strength = if private { 1.0 } else { intensity.min(100) as f32 / 100.0 };
+        (turn, 0.08 + (colour - 0.08_f32).max(0.0) * strength)
     }
 
     /// Background and ink for something that needs attention.

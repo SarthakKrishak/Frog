@@ -49,7 +49,7 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
 pub fn state(app: &mut App) -> String {
     let profile = app.windows.first().map(|w| w.profile.clone()).unwrap_or_default();
     let theme = app.theme(&profile, false);
-    let pond = Theme::pond(app.profile_of(&profile).map_or("", |p| p.theme.as_str()), false);
+    let pond = Theme::pond(app.profile_of(&profile).map_or("", |p| p.theme.as_str()), false, app.settings.intensity);
     let css = |c: crate::theme::Color| format!("rgb({} {} {})", c.r, c.g, c.b);
     let extensions = ext::list(app).to_vec();
     json!({
