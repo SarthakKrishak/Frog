@@ -1,6 +1,8 @@
 'use strict';
 const steps = [...document.querySelectorAll('[data-step]')];
 const show = n => steps.forEach((s, i) => { s.hidden = i !== n; });
+// How far along each step is.
+steps.forEach((s, n) => s.append(make('div', { className: 'dots', ariaHidden: 'true' }, ...steps.map((_, i) => make('i', { className: i === n ? 'on' : '' })))));
 for (const b of document.querySelectorAll('[data-next]')) b.onclick = () => { const n = steps.indexOf(b.closest('[data-step]')) + 1; show(n); steps[n].querySelector('button')?.focus(); };
 on.state = state => {
   const { settings: s, themes } = state;

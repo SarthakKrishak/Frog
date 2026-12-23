@@ -57,20 +57,24 @@ pub struct Theme {
     pub hover: Color,
     pub line: Color,
     pub accent: Color,
+    /// The active tab.
+    pub tab: Color,
+    /// Top and bottom of buttons that do the main thing, and of switches that are on.
+    pub main: (Color, Color),
 }
 
 /// Key, name, then light (top, bottom, accent) and dark (top, bottom, accent).
 type Palette = (&'static str, &'static str, [u32; 3], [u32; 3]);
 
 pub const PALETTES: &[Palette] = &[
-    ("lily", "Lily", [0xD5E8A9, 0xF1F0D6, 0x2B7A3A], [0x212E1C, 0x24291C, 0xA9DD63]),
-    ("pond", "Pond", [0xC6D8CD, 0xEEE8C6, 0x0E7F54], [0x1C2C25, 0x20281F, 0x57D69A]),
-    ("dawn", "Dawn", [0xF5DDB0, 0xFBEBD3, 0xA4650B], [0x33281A, 0x2B211C, 0xF0B75E]),
-    ("coral", "Coral", [0xF7CDBB, 0xFBE8DC, 0xB2452A], [0x38241E, 0x2D2220, 0xFF9C7D]),
-    ("rose", "Rose", [0xF3CBDA, 0xF9E5E3, 0xB3306A], [0x361F2B, 0x2E2225, 0xFF93BE]),
-    ("sky", "Sky", [0xC9DDF2, 0xE8EBF7, 0x2463CC], [0x1B2735, 0x222433, 0x7FB2FF]),
-    ("lilac", "Lilac", [0xDACFEE, 0xF3E0E8, 0x7445C4], [0x2A2338, 0x33232D, 0xC3A3FF]),
-    ("graphite", "Graphite", [0xD9DAD8, 0xECECE9, 0x3D4340], [0x232423, 0x2A2A29, 0xC9CECB]),
+    ("lily", "Lily", [0xD5E8A9, 0xF1F0D6, 0x23803A], [0x1B4A30, 0x0D2A1B, 0xB4E36B]),
+    ("pond", "Pond", [0xBFDDD0, 0xEEEBD0, 0x0E7A5A], [0x124643, 0x0A2827, 0x62DBB0]),
+    ("dawn", "Dawn", [0xF5DDB0, 0xFBEBD3, 0x9A5E0A], [0x4A3514, 0x2A1E0D, 0xF5C06A]),
+    ("coral", "Coral", [0xF7CDBB, 0xFBE8DC, 0xB2452A], [0x542A1D, 0x2F1811, 0xFFA488]),
+    ("rose", "Rose", [0xF3CBDA, 0xF9E5E3, 0xB3306A], [0x4F2339, 0x2D1421, 0xFF9CC4]),
+    ("sky", "Sky", [0xC9DDF2, 0xE8EBF7, 0x2463CC], [0x1B3A5E, 0x101F35, 0x8ABBFF]),
+    ("lilac", "Lilac", [0xDACFEE, 0xF3E0E8, 0x7445C4], [0x3A2A62, 0x1F1738, 0xCBB0FF]),
+    ("graphite", "Graphite", [0xD9DAD8, 0xECECE9, 0x3D4340], [0x323735, 0x1C1F1E, 0xD2D8D5]),
 ];
 
 impl Theme {
@@ -79,13 +83,15 @@ impl Theme {
         let palette = PALETTES.iter().find(|p| p.0 == key).unwrap_or(&PALETTES[0]);
         // Private windows are always dark violet, so they can't be mistaken for normal ones.
         let (dark, [top, bottom, accent]) = match (private, dark) {
-            (true, _) => (true, [0x2B2140, 0x1D1830, 0xBFA2FF]),
+            (true, _) => (true, [0x33254F, 0x1B152E, 0xC7AEFF]),
             (_, true) => (true, palette.3),
             (_, false) => (false, palette.2),
         };
-        let (card, ink) = if dark { (rgb(0x1C1D1C), rgb(0xF1F3F0)) } else { (rgb(0xFCFCFA), rgb(0x1B211E)) };
-        let plain = rgb(if dark { 0x242523 } else { 0xEFEFEB });
+        let plain = rgb(if dark { 0x242725 } else { 0xEFEFEA });
         let tint = |c: u32| if private { rgb(c) } else { plain.mix(rgb(c), intensity.min(100) as f32 / 100.0) };
+        // In the dark, pages and menus keep a trace of the frame's colour. In the light they're paper.
+        let (card, ink) = if dark { (rgb(0x131614).mix(tint(bottom), 0.55), rgb(0xF1F5EF)) } else { (rgb(0xFBFAF5), rgb(0x14201A)) };
+        let strong = rgb(if private { 0x6B45BF } else { palette.2[2] });
         Self {
             dark,
             top: tint(top),
@@ -96,6 +102,8 @@ impl Theme {
             hover: ink.alpha(if dark { 0.09 } else { 0.065 }),
             line: ink.alpha(if dark { 0.13 } else { 0.10 }),
             accent: rgb(accent),
+            tab: if dark { rgb(0xFFFFFF).alpha(0.14) } else { rgb(0xFFFFFF) },
+            main: (strong.mix(rgb(0xFFFFFF), 0.10), strong.mix(rgb(0), 0.12)),
         }
     }
 
@@ -106,7 +114,27 @@ impl Theme {
 
     /// For surfaces floating above the card, which in the dark need to be lighter to stand out.
     pub fn raised(self) -> Self {
-        Self { card: if self.dark { self.card.mix(rgb(0xFFFFFF), 0.075) } else { rgb(0xFFFFFF) }, ..self }
+        Self { card: if self.dark { self.card.mix(rgb(0xFFFFFF), 0.065) } else { rgb(0xFFFFFF) }, hover: self.accent.alpha(if self.dark { 0.13 } else { 0.10 }), ..self }
+    }
+
+    /// Behind selected text.
+    pub fn selection(&self) -> Color {
+        self.card.mix(self.accent, if self.dark { 0.27 } else { 0.24 })
+    }
+
+    /// How far to turn the hues of the pond's picture, in degrees, and how colourful it is.
+    pub fn pond(key: &str, private: bool) -> (f32, f32) {
+        match key {
+            _ if private => (130.0, 0.75),
+            "pond" => (35.0, 1.0),
+            "dawn" => (-75.0, 0.85),
+            "coral" => (-105.0, 0.85),
+            "rose" => (-155.0, 0.8),
+            "sky" => (85.0, 0.95),
+            "lilac" => (135.0, 0.85),
+            "graphite" => (0.0, 0.12),
+            _ => (0.0, 1.0),
+        }
     }
 
     /// Background and ink for something that needs attention.
@@ -155,6 +183,13 @@ mod tests {
                     assert!(contrast(t.dim, bg) >= 3.5, "{key} dark={dark} dim {}", contrast(t.dim, bg));
                 }
                 assert!(contrast(t.accent, t.card) >= 4.0, "{key} dark={dark} accent");
+                let menu = t.raised();
+                for bg in [menu.card, menu.selection(), menu.card.mix(menu.hover, menu.hover.a)] {
+                    assert!(contrast(t.text, bg) >= 6.0, "{key} dark={dark} menu {}", contrast(t.text, bg));
+                }
+                for bg in [t.main.0, t.main.1] {
+                    assert!(contrast(rgb(0xFFFFFF), bg) >= 4.0, "{key} dark={dark} button {}", contrast(rgb(0xFFFFFF), bg));
+                }
             }
         }
     }

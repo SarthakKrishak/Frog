@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use crate::app::{App, Cmd, TabId, Target};
 use crate::dispatch::from_worker;
 use crate::store::SEARCH_ENGINES;
-use crate::theme::PALETTES;
+use crate::theme::{Theme, PALETTES};
 use crate::{ext, import, keys, shield, update};
 
 pub const CSP: &str = "default-src 'none'; script-src frog:; style-src frog:; img-src frog:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -30,6 +30,7 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
         "note.js" => (JS, include_bytes!("../assets/pages/note.js")),
         "welcome.js" => (JS, include_bytes!("../assets/pages/welcome.js")),
         "logo.svg" => ("image/svg+xml", include_bytes!("../assets/logo.svg")),
+        "pond.jpg" => ("image/jpeg", include_bytes!("../assets/pond.jpg")),
         "hop.png" => ("image/png", include_bytes!("../assets/hop.png")),
         _ if !file.is_empty() && page != "note" => return None,
         _ => match page {
@@ -46,7 +47,9 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
 }
 
 pub fn state(app: &mut App) -> String {
-    let theme = app.theme(&app.windows.first().map(|w| w.profile.clone()).unwrap_or_default(), false);
+    let profile = app.windows.first().map(|w| w.profile.clone()).unwrap_or_default();
+    let theme = app.theme(&profile, false);
+    let pond = Theme::pond(app.profile_of(&profile).map_or("", |p| p.theme.as_str()), false);
     let css = |c: crate::theme::Color| format!("rgb({} {} {})", c.r, c.g, c.b);
     let extensions = ext::list(app).to_vec();
     json!({
@@ -58,7 +61,8 @@ pub fn state(app: &mut App) -> String {
         }).collect::<Vec<_>>(),
         "engines": SEARCH_ENGINES.iter().map(|e| json!({ "key": e.0, "name": e.1 })).collect::<Vec<_>>(),
         "actions": keys::ACTIONS.iter().map(|a| json!({ "id": a.id, "name": a.name, "keys": keys::label(a.cmd), "standard": a.keys })).collect::<Vec<_>>(),
-        "look": { "dark": theme.dark, "card": css(theme.card), "text": css(theme.text), "accent": css(theme.accent), "top": css(theme.top), "bottom": css(theme.bottom) },
+        "look": { "dark": theme.dark, "card": css(theme.card), "raised": css(theme.raised().card), "text": css(theme.text), "accent": css(theme.accent), "top": css(theme.top), "bottom": css(theme.bottom),
+            "main1": css(theme.main.0), "main2": css(theme.main.1), "turn": format!("{}deg", pond.0), "colour": pond.1 },
         "lists": { "updated": shield::last_update(&app.shield_dir()), "updating": app.updating_lists, "error": app.list_error },
         "extensions": extensions,
         "extension_error": app.ext.error,

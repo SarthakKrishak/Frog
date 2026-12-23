@@ -3,7 +3,6 @@
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -95,7 +94,9 @@ impl App {
 }
 
 fn status(t: &Tab) -> String {
-    if t.is_unloaded() {
+    if t.crashed {
+        "Stopped working".into()
+    } else if t.is_unloaded() {
         "Asleep, using no memory or CPU".into()
     } else if t.asleep {
         "Asleep, using no CPU".into()
@@ -138,8 +139,7 @@ fn open_card(app: &mut App, owner: HWND, what: Hit) {
         let mut p = POINT { x: px.left, y: px.top };
         let _ = ClientToScreen(owner, &mut p);
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!(""), WS_POPUP, p.x, p.y, px.right - px.left, px.bottom - px.top, Some(owner), None, None, None) else { return };
-        let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
+        crate::popup::dress(hwnd, theme, theme.text.alpha(0.16));
         app.card = Some(Card { hwnd, owner, what, title, lines, media, theme, inside: false, hover: None });
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }

@@ -10,11 +10,13 @@ const make = (tag, props = {}, ...children) => {
 const on = {};
 const site = url => { try { return new URL(url).host.replace(/^www\./, ''); } catch { return ''; } };
 
-function applyLook({ dark, card, text, accent, top, bottom }) {
+function applyLook({ dark, ...colours }) {
   const s = document.documentElement.style;
   s.colorScheme = dark ? 'dark' : 'light';
-  for (const [k, v] of Object.entries({ card, text, accent, top, bottom })) s.setProperty(`--${k}`, v);
+  for (const [k, v] of Object.entries(colours)) s.setProperty(`--${k}`, v);
 }
+// The last look, so a page doesn't open in the wrong colours while it asks for the current one.
+try { applyLook(JSON.parse(localStorage.look)); } catch { /* the first time */ }
 
 const ago = secs => {
   const mins = Math.round((Date.now() / 1000 - secs) / 60);
@@ -56,7 +58,10 @@ const importButtons = state => state.imports.map(i => {
 });
 
 chrome.webview.addEventListener('message', ({ data }) => {
-  if (data.type === 'state') applyLook(data.look);
+  if (data.type === 'state') {
+    applyLook(data.look);
+    try { localStorage.look = JSON.stringify(data.look); } catch { /* storage is off */ }
+  }
   on[data.type]?.(data);
 });
 // Once the page's own script has run too, or a quick answer finds no handler.

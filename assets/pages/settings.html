@@ -5,20 +5,26 @@
 <link rel="icon" href="logo.svg"><link rel="stylesheet" href="page.css">
 <body data-page="settings">
 <h1>Settings</h1>
-
-<h2>Profiles</h2>
+<nav id="index" aria-label="Settings"></nav>
+<main id="sections">
+<h2 id="profiles-part">Profiles</h2>
 <p class="note">Each has its own tabs, logins, extensions and colour. Switch with Ctrl+Shift+P.</p>
+<div class="box">
 <div id="profiles"></div>
 <button id="add-profile">Add profile</button>
+</div>
 
-<h2>Look</h2>
+<h2 id="look-part">Look</h2>
+<div class="box">
 <div class="row"><label for="appearance"><strong>Appearance</strong></label>
   <select id="appearance" data-key="appearance"><option value="auto">Match Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
 <div class="row"><label for="intensity"><strong>Colour strength</strong></label><input type="range" id="intensity" data-key="intensity" data-number min="0" max="100" step="10"></div>
 <div class="row"><label for="top"><strong>Tabs on top</strong><p>Instead of the sidebar.</p></label><input class="switch" type="checkbox" id="top" data-key="tabs_on_top"></div>
 <div class="row"><label for="cards"><strong>Preview tabs on hover</strong><p>With play, mute and pop-out buttons for media.</p></label><input class="switch" type="checkbox" id="cards" data-key="hover_cards"></div>
+</div>
 
-<h2>Speed</h2>
+<h2 id="speed-part">Speed</h2>
+<div class="box">
 <div class="row"><label for="sleep"><strong>Put background tabs to sleep</strong><p>Sleeping tabs use no CPU. Tabs playing sound or downloading stay awake.</p></label>
   <select id="sleep" data-key="sleep_secs" data-number><option value="10">After 10 seconds</option><option value="30">After 30 seconds</option><option value="300">After 5 minutes</option><option value="1800">After 30 minutes</option><option value="0">Never</option></select></div>
 <div class="row"><label for="release"><strong>Free memory from sleeping tabs</strong><p>They reload when you return. Tabs with unsent typing are kept.</p></label>
@@ -26,16 +32,19 @@
 <div class="row"><label for="saver"><strong>Video saver</strong><p>Asks video sites for formats your graphics chip can decode, so the CPU doesn't have to.</p></label><input class="switch" type="checkbox" id="saver" data-key="video_saver"></div>
 <div class="row"><label for="archive"><strong>Archive unused tabs</strong><p>Pinned tabs stay. Find archived ones in History.</p></label>
   <select id="archive" data-key="archive_hours" data-number><option value="0">Never</option><option value="12">After 12 hours</option><option value="24">After a day</option><option value="168">After a week</option><option value="720">After 30 days</option></select></div>
-
 <div class="row"><div><strong>Usage</strong><p>What every tab and extension takes from this PC. Anything too heavy is flagged.</p></div><button id="usage">Show usage</button></div>
+</div>
 
-<h2>Shield</h2>
+<h2 id="shield-part">Shield</h2>
+<div class="box">
 <div class="row"><label for="shields"><strong>Block ads and trackers</strong><p id="blocked"></p></label><input class="switch" type="checkbox" id="shields" data-key="shields"></div>
 <div class="row"><label for="cookies"><strong>Hide cookie notices</strong><p>Can break a few sites.</p></label><input class="switch" type="checkbox" id="cookies" data-key="block_cookie_notices"></div>
 <div class="row"><div><strong>Filter lists</strong><p id="lists"></p></div><button id="update">Update now</button></div>
 <div class="row" id="allowed-row" hidden><div><strong>Sites with the shield off</strong><ul class="sites" id="allowed"></ul></div></div>
+</div>
 
-<h2>Browsing</h2>
+<h2 id="browsing-part">Browsing</h2>
+<div class="box">
 <div class="row"><label for="engine"><strong>Search with</strong></label><select id="engine" data-key="search"></select></div>
 <div class="row"><label for="restore"><strong>Reopen tabs from last time</strong></label><input class="switch" type="checkbox" id="restore" data-key="restore"></div>
 <div class="row"><label for="pip"><strong>Pop out videos</strong><p>Keep a playing video in view when you switch tabs.</p></label><input class="switch" type="checkbox" id="pip" data-key="auto_pip"></div>
@@ -43,16 +52,22 @@
 <div class="row"><div><strong>Bring over bookmarks and history</strong><p id="import-note" role="status">Passwords stay in your old browser.</p></div><div id="imports" class="buttons"></div></div>
 <div class="row"><div><strong>Default browser</strong><p>Opens Windows settings.</p></div><button id="default">Choose&hellip;</button></div>
 <div class="row"><div><strong>Browsing data</strong><p id="clear-note">History, cookies, cache and saved passwords.</p></div><button id="clear">Clear everything&hellip;</button></div>
+</div>
 
-<h2>Updates</h2>
+<h2 id="updates-part">Updates</h2>
+<div class="box">
 <div class="row"><div><strong id="version"></strong><p id="update-note" role="status"></p></div><button id="update-frog"></button></div>
 <div class="row" id="updates-row"><label for="updates"><strong>Look for new versions</strong><p>Frog asks GitHub every few hours and offers what it finds. Nothing installs until you say so.</p></label><input class="switch" type="checkbox" id="updates" data-key="updates"></div>
+</div>
 
-<h2>Shortcuts</h2>
+<h2 id="shortcuts-part">Shortcuts</h2>
 <p class="note">Choose one, then press the new keys. Backspace clears it, Escape keeps it.</p>
+<div class="box">
 <div id="shortcuts"></div>
+</div>
 
 <footer><img src="logo.svg" alt=""><span id="about"></span></footer>
+</main>
 <script src="page.js"></script><script src="settings.js"></script>
 </body>
 </html>

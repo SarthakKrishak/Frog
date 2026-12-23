@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::{IShellLinkW, SHChangeNotify, SHGetKnownFolderPat
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::gfx::{Align, Canvas, Font, Gfx, Rect};
-use crate::theme::{rgb, Color};
+use crate::theme::rgb;
 use crate::util::h;
 use crate::window::glyph;
 
@@ -323,6 +323,7 @@ struct Window {
     gfx: Gfx,
     logo: Option<ID2D1Bitmap>,
     frog: Option<ID2D1Bitmap>,
+    pond: Option<ID2D1Bitmap>,
     /// "Put Frog on the desktop" or "Also delete my browsing data".
     tick: bool,
     hover: Hit,
@@ -336,7 +337,8 @@ const WM_FINISHED: u32 = WM_APP + 1;
 
 const GO: Rect = Rect { x: 60.0, y: 340.0, w: 176.0, h: 50.0 };
 const TICK: Rect = Rect { x: 60.0, y: 408.0, w: 290.0, h: 30.0 };
-const CLOSE: Rect = Rect { x: 706.0, y: 14.0, w: 40.0, h: 36.0 };
+const CLOSE: Rect = Rect { x: 698.0, y: 22.0, w: 40.0, h: 36.0 };
+const POND: Rect = Rect { x: 372.0, y: 14.0, w: 374.0, h: 472.0 };
 
 pub fn run(mode: Mode, quiet: bool, update: bool) -> std::result::Result<(), String> {
     unsafe {
@@ -351,11 +353,14 @@ pub fn run(mode: Mode, quiet: bool, update: bool) -> std::result::Result<(), Str
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(), lpszClassName: CLASS, ..Default::default() });
             let gfx = Gfx::new()?;
+            let dpi = GetDpiForSystem() as f32 / 96.0;
+            let px = POND.to_px(GetDpiForSystem());
             let window = Box::new(Window {
                 mode,
                 step: Step::Ask,
-                logo: gfx.decode(include_bytes!("../assets/logo-256.png"), 256).ok(),
+                logo: gfx.decode(include_bytes!("../assets/logo-256.png"), (64.0 * dpi) as u32).ok(),
                 frog: gfx.decode(include_bytes!("../assets/hop.png"), 2400).ok(),
+                pond: gfx.photo(include_bytes!("../assets/setup.jpg"), (px.right - px.left) as u32, (px.bottom - px.top) as u32, (0.0, 1.0), 1.0, 0).ok(),
                 gfx,
                 tick: mode == Mode::Install,
                 hover: Hit::None,
@@ -363,7 +368,6 @@ pub fn run(mode: Mode, quiet: bool, update: bool) -> std::result::Result<(), Str
                 shown: 0.0,
             });
             let title = if mode == Mode::Install { w!("Install Frog") } else { w!("Remove Frog") };
-            let dpi = GetDpiForSystem() as f32 / 96.0;
             let (width, height) = ((SIZE.0 * dpi) as i32, (SIZE.1 * dpi) as i32);
             let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - width) / 2, (GetSystemMetrics(SM_CYSCREEN) - height) / 2);
             let hwnd = CreateWindowExW(WS_EX_APPWINDOW, CLASS, title, WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, width, height, None, None, Some(instance), None)?;
@@ -399,18 +403,15 @@ impl Window {
     }
 
     fn paint(&self, c: &Canvas) {
-        let ink = rgb(0x12351F);
-        let soft = ink.alpha(0.66);
-        let all = Rect::new(0.0, 0.0, SIZE.0, SIZE.1);
-        c.fill_vertical(all, rgb(0xDDF3A8), rgb(0xFFF3CF));
+        let ink = rgb(0x14201A);
+        let soft = ink.alpha(0.68);
+        let green = (rgb(0x2F9148), rgb(0x1F7436));
+        c.fill(Rect::new(0.0, 0.0, SIZE.0, SIZE.1), rgb(0xFBFAF5));
 
-        // The pond: a wide pool with lily pads, where the frog hops from one to the next.
-        let pool = |x: f32, y: f32, w: f32, hgt: f32, color: Color| c.ellipse(Rect::new(x, y, w, hgt), color, true);
-        c.round(Rect::new(392.0, 76.0, 420.0, 520.0), 200.0, rgb(0x9FDCC4));
-        c.round(Rect::new(424.0, 112.0, 420.0, 520.0), 180.0, rgb(0x86CFB6));
-        for (x, y, w, light) in [(436.0, 372.0, 128.0, true), (596.0, 372.0, 128.0, true), (520.0, 214.0, 84.0, false), (650.0, 268.0, 70.0, false), (560.0, 442.0, 92.0, false)] {
-            pool(x, y, w, w * 0.32, if light { rgb(0x4FA05A) } else { rgb(0x63B26C) });
-            pool(x + w * 0.1, y + 3.0, w * 0.8, w * 0.2, if light { rgb(0x7CC36A) } else { rgb(0x86CB78) });
+        // The pond, where the frog hops from one lily pad to the next.
+        match &self.pond {
+            Some(p) => c.photo(p, POND, 14.0),
+            None => c.round(POND, 14.0, rgb(0x1B5234)),
         }
         // One hop a second: over to the right pad, then back again.
         let time = self.since.elapsed().as_secs_f32();
@@ -419,13 +420,12 @@ impl Window {
         if let Some(frog) = &self.frog {
             let smooth = along * along * (3.0 - 2.0 * along);
             // It leaves on the right and comes back in from the left, like a loop of film.
-            c.clip(Rect::new(400.0, 60.0, 360.0, 440.0), || {
-                let start = 418.0;
-                c.frame(frog, 16, frame, Rect::new(start + 160.0 * smooth, 252.0, 165.0, 142.0));
+            c.clip(POND.inset(1.0, 1.0), || {
+                c.frame(frog, 16, frame, Rect::new(418.0 + 160.0 * smooth, 256.0, 165.0, 142.0));
                 if along > 0.55 && beat < 0.96 {
                     // Its splash of ripples where it lands.
                     let r = (along - 0.55) * 120.0;
-                    c.ellipse(Rect::new(660.0 - r, 392.0 - r * 0.2, r * 2.0, r * 0.4), rgb(0xFFFFFF).alpha(0.55), false);
+                    c.ellipse(Rect::new(660.0 - r, 392.0 - r * 0.2, r * 2.0, r * 0.4), rgb(0xFFFFFF).alpha(0.5), false);
                 }
             });
         }
@@ -435,7 +435,7 @@ impl Window {
         }
         let install = self.mode == Mode::Install;
         let (title, text) = match (&self.step, install) {
-            (Step::Ask, true) => ("Meet Frog", ["A quiet, quick browser that blocks ads and", "lets the tabs you aren't using sleep."]),
+            (Step::Ask, true) => ("Meet Frog", ["A quiet, quick browser that blocks ads", "and lets idle tabs sleep."]),
             (Step::Ask, false) => ("Remove Frog?", ["This takes the browser off this PC.", "Your bookmarks and history can stay."]),
             (Step::Busy, true) => ("Hopping in…", ["This takes a moment.", ""]),
             (Step::Busy, false) => ("Hopping off…", ["This takes a moment.", ""]),
@@ -454,8 +454,8 @@ impl Window {
         }
         if self.step == Step::Busy {
             let track = Rect::new(60.0, 360.0, 280.0, 8.0);
-            c.round(track, 4.0, ink.alpha(0.13));
-            c.round(Rect { w: (track.w * self.shown / 100.0).max(8.0), ..track }, 4.0, ink);
+            c.round(track, 4.0, ink.alpha(0.12));
+            c.round(Rect { w: (track.w * self.shown / 100.0).max(8.0), ..track }, 4.0, green.1);
         } else {
             let label = match (&self.step, install) {
                 (Step::Ask, true) => "Install",
@@ -465,14 +465,13 @@ impl Window {
                 (Step::Failed(_), _) => "Try again",
                 _ => "",
             };
-            c.round(GO, 16.0, if self.hover == Hit::Go { rgb(0x1E5232) } else { ink });
-            c.text(label, GO, Font::Input, rgb(0xF4FBE4), Align::Center);
+            c.main_button(GO, label, Font::Input, green, self.hover == Hit::Go);
         }
         if self.step == Step::Ask {
             let mark = Rect::new(TICK.x, TICK.y + 6.0, 18.0, 18.0);
             if self.tick {
-                c.round(mark, 5.0, ink);
-                c.icon_small(glyph::CHECK, mark, rgb(0xF4FBE4));
+                c.round(mark, 5.0, green.1);
+                c.icon_small(glyph::CHECK, mark, rgb(0xFFFFFF));
             } else {
                 c.outline(mark, 5.0, ink.alpha(0.5));
             }
@@ -480,11 +479,11 @@ impl Window {
         }
         if self.step != Step::Busy {
             if self.hover == Hit::Close {
-                c.round(CLOSE, 9.0, ink.alpha(0.1));
+                c.round(CLOSE, 9.0, rgb(0xFFFFFF).alpha(0.22));
             }
-            c.icon_small(glyph::CLOSE, CLOSE, ink);
+            c.icon_small(glyph::CLOSE, CLOSE, rgb(0xFFFFFF));
         }
-        c.text(&format!("Version {}", env!("CARGO_PKG_VERSION")), Rect::new(60.0, 456.0, 200.0, 20.0), Font::Small, ink.alpha(0.5), Align::Left);
+        c.text(&format!("Version {}", env!("CARGO_PKG_VERSION")), Rect::new(60.0, 456.0, 200.0, 20.0), Font::Small, ink.alpha(0.6), Align::Left);
     }
 
     fn go(&mut self, hwnd: HWND) {

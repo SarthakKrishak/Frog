@@ -1,5 +1,16 @@
 'use strict';
 let last;
+const heads = [...document.querySelectorAll('h2')];
+$('index').append(...heads.map(h => make('a', { href: '#' + h.id, textContent: h.textContent })));
+const mark = () => {
+  // At the very bottom the last part counts, however short it is.
+  const low = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  const at = low ? heads.length - 1 : Math.max(0, heads.findLastIndex(h => h.getBoundingClientRect().top < innerHeight * .3));
+  [...$('index').children].forEach((a, i) => a.classList.toggle('here', i === at));
+};
+addEventListener('scroll', mark, { passive: true });
+addEventListener('resize', mark);
+mark();
 const set = (key, value) => send('set', { key, value });
 const typing = box => box.contains(document.activeElement) && document.activeElement.matches('input,textarea');
 
@@ -89,6 +100,7 @@ on.state = state => {
   $('update-frog').hidden = $('updates-row').hidden = !u.able;
   $('update-frog').onclick = () => send(u.ready || u.found ? 'update' : 'check-update');
   $('about').textContent = `Frog ${state.version}, on Chromium ${state.engine}`;
+  mark();
 };
 on.cleared = () => { $('clear-note').textContent = 'Cleared.'; };
 

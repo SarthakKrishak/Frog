@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::theme::Color;
+use crate::theme::{rgb, Color};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -64,6 +64,8 @@ pub enum Font {
     Display,
     /// Large numbers.
     Figure,
+    /// The serif, at the size of a menu's heading.
+    Title,
     Icon,
     IconSmall,
 }
@@ -124,6 +126,7 @@ impl Gfx {
                 (Font::Input, ui, DWRITE_FONT_WEIGHT_NORMAL, 16.0),
                 (Font::Display, serif, DWRITE_FONT_WEIGHT_NORMAL, 38.0),
                 (Font::Figure, serif, DWRITE_FONT_WEIGHT_NORMAL, 29.0),
+                (Font::Title, serif, DWRITE_FONT_WEIGHT_NORMAL, 20.0),
                 (Font::Icon, icons, DWRITE_FONT_WEIGHT_NORMAL, 14.0),
                 (Font::IconSmall, icons, DWRITE_FONT_WEIGHT_NORMAL, 10.0),
             ] {
@@ -185,6 +188,47 @@ impl Gfx {
         }
     }
 
+    /// The part of a photo that covers `w` by `h` pixels, with its hues turned by `turn` degrees
+    /// and its colour and light scaled. The top `shade` rows darken towards the edge, for what's
+    /// written there. Made at the size it's shown, so drawing it costs a copy.
+    pub fn photo(&self, jpg: &[u8], w: u32, h: u32, (turn, colour): (f32, f32), light: f32, shade: u32) -> Result<ID2D1Bitmap> {
+        unsafe {
+            let stream = self.wic.CreateStream()?;
+            stream.InitializeFromMemory(jpg)?;
+            let frame = self.wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+            let (mut fw, mut fh) = (0, 0);
+            frame.GetSize(&mut fw, &mut fh)?;
+            let k = (w as f32 / fw as f32).max(h as f32 / fh as f32);
+            let (sw, sh) = (((fw as f32 * k).ceil() as u32).max(w), ((fh as f32 * k).ceil() as u32).max(h));
+            let scaler = self.wic.CreateBitmapScaler()?;
+            scaler.Initialize(&frame, sw, sh, if k < 1.0 { WICBitmapInterpolationModeFant } else { WICBitmapInterpolationModeCubic })?;
+            let converter = self.wic.CreateFormatConverter()?;
+            converter.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            converter.CopyPixels(&WICRect { X: ((sw - w) / 2) as i32, Y: ((sh - h) / 3) as i32, Width: w as i32, Height: h as i32 }, w * 4, &mut px)?;
+            if turn != 0.0 || colour != 1.0 || light != 1.0 {
+                let m = turn_hues(turn, colour, light);
+                for p in px.chunks_exact_mut(4) {
+                    let (b, g, r) = (p[0] as i32, p[1] as i32, p[2] as i32);
+                    for (i, row) in [2, 1, 0].into_iter().enumerate() {
+                        p[i] = ((m[row][0] * r + m[row][1] * g + m[row][2] * b) >> 10).clamp(0, 255) as u8;
+                    }
+                }
+            }
+            for (y, row) in px.chunks_exact_mut((w * 4) as usize).take(shade as usize).enumerate() {
+                let left = 1.0 - y as f32 / shade as f32;
+                let k = (256.0 * (1.0 - 0.5 * left * left)) as u32;
+                row.iter_mut().for_each(|v| *v = ((*v as u32 * k) >> 8) as u8);
+            }
+            self.target.CreateBitmap(
+                D2D_SIZE_U { width: w, height: h },
+                Some(px.as_ptr() as *const _),
+                w * 4,
+                &D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 },
+            )
+        }
+    }
+
     fn layout(&self, text: &str, font: Font, w: f32, h: f32) -> Result<IDWriteTextLayout> {
         let wide: Vec<u16> = text.chars().take(512).collect::<String>().encode_utf16().collect();
         unsafe { self.dwrite.CreateTextLayout(&wide, &self.formats[&font], w, h) }
@@ -197,6 +241,22 @@ impl Gfx {
             _ => 0.0,
         }
     }
+}
+
+/// The matrix CSS uses for hue-rotate, after one for saturate, in 1024ths.
+fn turn_hues(degrees: f32, colour: f32, light: f32) -> [[i32; 3]; 3] {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let grey = [0.213, 0.715, 0.072];
+    let by_sin = [[-0.213, -0.715, 0.928], [0.143, 0.140, -0.283], [-0.787, 0.715, 0.072]];
+    let mut m = [[0; 3]; 3];
+    for (y, row) in m.iter_mut().enumerate() {
+        for (x, v) in row.iter_mut().enumerate() {
+            let same = if x == y { 1.0 } else { 0.0 };
+            let turned = grey[x] + c * (same - grey[x]) + s * by_sin[y][x];
+            *v = ((grey[x] + colour * (turned - grey[x])) * light * 1024.0).round() as i32;
+        }
+    }
+    m
 }
 
 impl Canvas<'_> {
@@ -235,6 +295,47 @@ impl Canvas<'_> {
         if let Some(b) = self.brush(c) {
             unsafe { self.rt().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b) }
         }
+    }
+
+    /// A picture made for exactly this place, with rounded corners.
+    pub fn photo(&self, bmp: &ID2D1Bitmap, r: Rect, radius: f32) {
+        unsafe {
+            let size = bmp.GetSize();
+            let props = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: Matrix3x2 { M11: r.w / size.width, M22: r.h / size.height, M31: r.x, M32: r.y, ..Default::default() } };
+            if let Ok(b) = self.rt().CreateBitmapBrush(bmp, Some(&D2D1_BITMAP_BRUSH_PROPERTIES { interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, ..Default::default() }), Some(&props)) {
+                self.rt().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b);
+            }
+        }
+    }
+
+    /// A soft shadow for something resting on the page.
+    pub fn lift(&self, r: Rect, radius: f32, strength: f32) {
+        for i in 1..=5 {
+            let i = i as f32;
+            self.round(Rect { y: r.y + 1.0 + i * 0.6, ..r }.inset(-i * 0.9, -i * 0.9), radius + i * 0.9, rgb(0x06180F).alpha(0.05 * strength));
+        }
+    }
+
+    /// The website's button: a soft gradient, a lit top edge and a darker outline.
+    pub fn main_button(&self, r: Rect, label: &str, font: Font, (top, bottom): (Color, Color), hover: bool) {
+        let radius = (r.h * 0.28).min(14.0);
+        let up = |c: Color| if hover { c.mix(rgb(0xFFFFFF), 0.09) } else { c };
+        self.round(Rect { y: r.y + 1.5, ..r }, radius, rgb(0x06180F).alpha(0.22));
+        if let Some(b) = self.gradient((Vector2 { X: 0.0, Y: r.y }, up(top)), (Vector2 { X: 0.0, Y: r.bottom() }, up(bottom))) {
+            unsafe { self.rt().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b) }
+        }
+        self.outline(r, radius, bottom.mix(rgb(0), 0.28));
+        self.fill(Rect::new(r.x + radius, r.y + 1.0, r.w - 2.0 * radius, 1.0), rgb(0xFFFFFF).alpha(0.26));
+        self.text(label, r, font, rgb(0xFFFFFF), Align::Center);
+    }
+
+    /// A switch, 38 by 22.
+    pub fn switch(&self, r: Rect, on: bool, main: Color, off: Color) {
+        self.round(r, r.h / 2.0, if on { main } else { off });
+        let d = r.h - 6.0;
+        let x = if on { r.right() - d - 3.0 } else { r.x + 3.0 };
+        self.round(Rect::new(x, r.y + 3.5, d, d), d / 2.0, rgb(0x06180F).alpha(0.25));
+        self.round(Rect::new(x, r.y + 3.0, d, d), d / 2.0, rgb(0xFFFFFF));
     }
 
     pub fn ellipse(&self, r: Rect, c: Color, filled: bool) {

@@ -462,6 +462,15 @@ impl Web {
         }
     }
 
+    /// What shows before a page has painted.
+    pub fn set_background(&self, c: crate::theme::Color) {
+        if let Ok(k) = self.controller.cast::<ICoreWebView2Controller2>() {
+            unsafe {
+                let _ = k.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 255, R: c.r, G: c.g, B: c.b });
+            }
+        }
+    }
+
     pub fn set_bounds(&self, r: RECT) {
         unsafe {
             let _ = self.controller.SetBounds(r);

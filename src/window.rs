@@ -1,13 +1,14 @@
 //! The browser window: layout, painting and input. The caption is drawn by Frog, while
 //! Windows still provides resizing, snapping, shadows and rounded corners.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -18,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{self, App, Cmd, GroupCmd, GroupId, Tab, TabCmd, TabId, Target};
-use crate::dispatch::later;
+use crate::dispatch::{after, cancel, later};
 use crate::gfx::{paint_corner, Align, Canvas, Font, Rect};
 use crate::peek::Peek;
 use crate::popup;
@@ -156,6 +157,8 @@ pub struct Browser {
     press_at: (f32, f32),
     tracking: bool,
     corners: Vec<HWND>,
+    /// How much of the toolbar the address takes, as last painted.
+    address_w: Cell<f32>,
 }
 
 /// One page of a split: the whole card, its title bar and where the page goes.
@@ -187,7 +190,7 @@ pub struct Layout {
     /// Length of the whole list along its scrolling direction.
     list_len: f32,
     pub profile: Rect,
-    menu: Rect,
+    pub menu: Rect,
     toggle: Rect,
     back: Rect,
     forward: Rect,
@@ -228,6 +231,7 @@ impl Browser {
             press_at: (0.0, 0.0),
             tracking: false,
             corners: Vec::new(),
+            address_w: Cell::new(200.0),
         }
     }
 
@@ -383,7 +387,7 @@ impl Browser {
         l.card = Rect::new(side, above, (size.w - side - gap).max(0.0), (size.h - above - gap).max(0.0));
         l.bar = Rect::new(l.card.x, l.card.y, l.card.w, BAR);
         l.page = Rect::new(l.card.x, l.card.y + BAR, l.card.w, (l.card.h - BAR).max(0.0));
-        let name_w = |s: &str, max: f32| (7.4 * s.chars().count() as f32).min(max);
+        let name_w = |s: &str, max: f32| NAMES.with_borrow(|n| n.get(s).copied()).unwrap_or(7.4 * s.chars().count() as f32).min(max);
 
         // Window buttons sit in whichever row is topmost.
         let row = if top { Rect::new(0.0, 0.0, size.w, STRIP - 4.0) } else { l.bar };
@@ -447,7 +451,9 @@ impl Browser {
             l.list_len = ty + TAB_H + self.scroll - y;
         } else if top {
             l.strip = row;
-            l.profile = Rect::new(8.0, 7.0, 54.0 + name_w(profile_name, 110.0), 30.0);
+            // In a narrow window the tabs need the room more than the profile's name does.
+            let name = if l.size.w < 620.0 { -18.0 } else { name_w(profile_name, 110.0) };
+            l.profile = Rect::new(8.0, 7.0, 54.0 + name, 30.0);
             l.menu = Rect::new(l.profile.right() + 2.0, 8.0, 28.0, 28.0);
             let mut x = l.menu.right() + 8.0;
             for t in self.visible().filter(|t| t.pinned) {
@@ -460,12 +466,12 @@ impl Browser {
             let end = l.caption[0].x - 44.0;
             l.list = Rect::new(x, 0.0, (end - x).max(0.0), STRIP - 4.0);
             let rows = self.rows();
-            let heads: f32 = rows.iter().map(|r| if let Row::Group(g) = r { 34.0 + name_w(group_name(g), 120.0) } else { 0.0 }).sum();
+            let heads: f32 = rows.iter().map(|r| if let Row::Group(g) = r { 46.0 + name_w(group_name(g), 120.0) } else { 0.0 }).sum();
             let n = rows.iter().filter(|r| matches!(r, Row::Tabs(..))).count().max(1) as f32;
             let room = l.list.w - heads - 8.0 * self.groups.len() as f32 - 36.0;
             let w = (room / n - 2.0).clamp(46.0, 210.0);
             // With many tabs, the current one stays wide enough to read.
-            let wide = w.max(150.0);
+            let wide = w.max(150.0).min(l.list.w.max(46.0));
             let w = if w < wide { ((room - wide) / (n - 1.0).max(1.0) - 2.0).clamp(46.0, 210.0) } else { w };
             let mut tx = x - self.scroll;
             let mut block: Option<(GroupId, f32, Rect)> = None;
@@ -479,7 +485,7 @@ impl Browser {
                 match row {
                     Row::Group(g) => {
                         close(&mut block, &mut tx);
-                        let head = Rect::new(tx, 6.0, 26.0 + name_w(group_name(g), 120.0), 32.0);
+                        let head = Rect::new(tx, 6.0, 38.0 + name_w(group_name(g), 120.0), 32.0);
                         block = Some((g.id, tx, head));
                         tx = head.right();
                     }
@@ -531,7 +537,7 @@ impl Browser {
             l.shield = Rect::new(r - w, b.y + 6.0, w, 30.0);
             r = l.shield.x - 4.0;
             if crate::ext::store_id(&t.url).is_some() {
-                l.get_extension = Rect::new(r - 104.0, b.y + 7.0, 104.0, 28.0);
+                l.get_extension = Rect::new(r - 104.0, b.y + 6.0, 104.0, 29.0);
                 r = l.get_extension.x - 6.0;
             }
             l.address = Rect::new(left, b.y + 6.0, (r - left).max(0.0), 30.0);
@@ -570,10 +576,10 @@ impl Browser {
 
         let start = l.panes.iter().find(|p| Some(p.id) == self.active).map_or(l.page, |p| p.page);
         let w = (start.w - 48.0).clamp(0.0, 620.0);
-        l.start_box = Rect::new(start.x + (start.w - w) / 2.0, start.y + (start.h * 0.36).max(120.0), w, 56.0);
+        l.start_box = Rect::new((start.x + (start.w - w) / 2.0).round(), (start.y + (start.h * 0.34).max(110.0)).round(), w, 56.0);
         if self.active_tab().is_some_and(|t| t.is_blank()) && !self.private {
             let cols = ((w + 12.0) / 90.0).floor().clamp(1.0, 8.0) as usize;
-            let y = l.start_box.bottom() + 30.0;
+            let y = l.start_box.bottom() + 26.0;
             let n = SITES.with(|s| s.get());
             for i in 0..n {
                 let (row, col) = (i / cols, i % cols);
@@ -607,8 +613,7 @@ impl Browser {
         }
         if on(&l.address) {
             // Only the text itself opens the address bar; the rest of the strip drags the window.
-            let w = self.active_tab().map_or(0.0, |t| 24.0 + 7.4 * (short_host(&t.url).len() + 3 + t.label().chars().count()) as f32);
-            return if x < l.address.x + w.max(160.0) { Hit::Address } else { Hit::Drag };
+            return if x < l.address.x + self.address_w.get() { Hit::Address } else { Hit::Drag };
         }
         if l.sidebar.w > 0.0 && (x - l.sidebar.right() + 2.0).abs() < 4.0 && y > BAR {
             return Hit::SidebarEdge;
@@ -675,6 +680,8 @@ enum Row<'a> {
 thread_local! {
     /// How many sites the new tab page has, which the layout needs.
     pub static SITES: Cell<usize> = const { Cell::new(0) };
+    /// How wide the names of profiles and groups are.
+    static NAMES: RefCell<HashMap<String, f32>> = RefCell::default();
 }
 
 pub fn group_name(g: &Group) -> &str {
@@ -682,7 +689,7 @@ pub fn group_name(g: &Group) -> &str {
 }
 
 fn retry_rect(page: Rect) -> Rect {
-    Rect::new(page.x + page.w / 2.0 - 55.0, page.y + page.h * 0.42 + 40.0, 110.0, 36.0)
+    Rect::new((page.x + page.w / 2.0 - 56.0).round(), (page.y + page.h * 0.42 + 52.0).round(), 112.0, 38.0)
 }
 
 fn hop_rect(page: Rect) -> Rect {
@@ -894,9 +901,17 @@ pub fn repaint_hop(app: &mut App, hwnd: HWND) {
     }
 }
 
+/// The least scrolling that shows something `len` long at `at`, or its start where the whole
+/// doesn't fit.
+fn into_view(scroll: f32, at: f32, len: f32, view: f32, max: f32) -> f32 {
+    let to = at.clamp(0.0, max);
+    scroll.clamp((at + len - view).clamp(0.0, max).min(to), to)
+}
+
 /// Moves the pages to where the layout wants them.
 pub fn relayout(app: &mut App, hwnd: HWND) {
     SITES.with(|s| s.set(app.sites.len()));
+    measure_names(app);
     let settings = app.settings.clone();
     let Some(w) = app.win(hwnd) else { return };
     let mut l = w.layout(&settings);
@@ -909,7 +924,7 @@ pub fn relayout(app: &mut App, hwnd: HWND) {
         if let Some((_, r)) = l.tabs.iter().find(|(id, _)| Some(*id) == w.active) {
             let (at, len) = if across { (r.x, r.w) } else { (r.y, r.h) };
             let at = at - start + w.scroll;
-            scroll = scroll.clamp((at + len - view).clamp(0.0, max), at.clamp(0.0, max));
+            scroll = into_view(scroll, at, len, view, max);
         }
     }
     if scroll != w.scroll {
@@ -950,9 +965,79 @@ pub fn relayout(app: &mut App, hwnd: HWND) {
             let _ = ShowWindow(c, SW_HIDE);
         }
     }
+    keep_pond(app, hwnd, &l);
     crate::peek::place(app, hwnd);
     crate::update::place(app, hwnd);
     repaint(hwnd);
+}
+
+/// Measures the names the layout leaves room for, once each.
+fn measure_names(app: &App) {
+    let private = std::iter::once("Private");
+    let profiles = app.settings.profiles.iter().map(|p| p.name.as_str());
+    let groups = app.windows.iter().flat_map(|w| w.groups.iter().map(group_name));
+    NAMES.with_borrow_mut(|known| {
+        if known.len() > 500 {
+            known.clear();
+        }
+        for name in private.chain(profiles).chain(groups) {
+            if !known.contains_key(name) {
+                known.insert(name.to_string(), app.gfx.measure(name, Font::Strong).ceil() + 1.0);
+            }
+        }
+    });
+}
+
+/// The picture behind the new tab page, already at the size it's shown.
+pub struct Pond {
+    picture: ID2D1Bitmap,
+    size: (u32, u32),
+    /// Theme, private and dark.
+    look: (String, bool, bool),
+    timer: Option<usize>,
+}
+
+/// Has the pond ready while a window shows a new tab, and lets go of it when none does.
+fn keep_pond(app: &mut App, hwnd: HWND, l: &Layout) {
+    let blank = |w: &Browser| !w.minimized && w.panes().iter().any(|t| t.is_blank());
+    if !app.windows.iter().any(blank) {
+        app.pond = None;
+        return;
+    }
+    let Some(w) = app.windows.iter().find(|w| w.hwnd == hwnd && blank(w)) else { return };
+    let r = if l.panes.len() > 1 { l.panes.iter().find(|p| w.tabs.iter().any(|t| t.id == p.id && t.is_blank())).map_or(l.card, |p| p.page) } else { l.card }.to_px(l.dpi);
+    let size = ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
+    let look = (app.profile_of(&w.profile).map(|p| p.theme.clone()).unwrap_or_default(), w.private, w.theme.dark);
+    if let Some(p) = &mut app.pond {
+        if p.look == look && p.size == size {
+            return;
+        }
+        // While the window is being resized the old one is stretched.
+        if p.look == look {
+            if let Some(t) = p.timer.take() {
+                cancel(t);
+            }
+            p.timer = Some(after(150, move || {
+                app::try_with(|a| {
+                    if let Some(p) = &mut a.pond {
+                        (p.timer, p.look.0) = (None, String::from("-"));
+                        a.relayout(hwnd);
+                    }
+                });
+            }));
+            return;
+        }
+    }
+    let light = if w.private { 0.62 } else if w.theme.dark { 0.7 } else { 1.0 };
+    match app.gfx.photo(include_bytes!("../assets/pond.jpg"), size.0, size.1, Theme::pond(&look.0, look.1), light, if l.panes.len() > 1 { 0 } else { l.dpi }) {
+        Ok(picture) => app.pond = Some(Pond { picture, size, look, timer: None }),
+        Err(_) => app.pond = None,
+    }
+}
+
+/// The colours of what's written on the pond.
+fn on_pond(t: Theme) -> Theme {
+    Theme { dim: rgb(0xFFFFFF).alpha(0.82), ..t.on(rgb(0x1B5234)) }
 }
 
 // ---- Painting --------------------------------------------------------------------------------
@@ -973,7 +1058,9 @@ fn paint(app: &App, w: &Browser, c: &Canvas) {
     let tab = w.active_tab();
     let apart = l.panes.len() > 1;
     // The page's own colour runs up into the toolbar.
+    let pond = !apart && tab.is_some_and(|t| t.is_blank());
     let bar = match tab.and_then(|t| t.color) {
+        _ if pond => on_pond(t),
         Some(color) if !apart && tab.is_some_and(|t| !t.is_blank() && t.arrived) => t.on(color),
         _ => t,
     };
@@ -982,6 +1069,10 @@ fn paint(app: &App, w: &Browser, c: &Canvas) {
         for p in &l.panes {
             paint_pane(app, w, p, c);
         }
+    } else if pond {
+        // The water reaches up behind the toolbar.
+        paint_pond(app, w, l.card, if l.card.bottom() < l.size.h || l.strip.w > 0.0 { RADIUS } else { 0.0 }, c);
+        paint_start(app, w, l.page, &l, true, c);
     } else {
         if l.card.bottom() < l.size.h || l.strip.w > 0.0 {
             c.round(l.card, RADIUS, t.card);
@@ -998,17 +1089,24 @@ fn paint(app: &App, w: &Browser, c: &Canvas) {
     paint_toolbar(app, w, &l, bar, c);
 }
 
+fn paint_pond(app: &App, w: &Browser, r: Rect, radius: f32, c: &Canvas) {
+    match &app.pond {
+        Some(p) => c.photo(&p.picture, r, radius),
+        None => c.round(r, radius, w.theme.on(rgb(0x1B5234)).card),
+    }
+}
+
 /// What Frog draws where a page isn't there: a new tab, a crash, or the wait.
 fn paint_page(app: &App, w: &Browser, tab: &Tab, page: Rect, l: &Layout, c: &Canvas) {
     let t = w.theme;
     if tab.is_blank() {
+        paint_pond(app, w, page, 0.0, c);
         paint_start(app, w, page, l, w.active == Some(tab.id), c);
     } else if tab.crashed {
-        let mid = Rect::new(page.x, page.y + page.h * 0.42 - 24.0, page.w, 24.0);
-        c.text("This page stopped working.", mid, Font::Input, t.text, Align::Center);
         let r = retry_rect(page);
-        c.round(r, 10.0, t.accent);
-        c.text("Reload", r, Font::Strong, t.card, Align::Center);
+        c.text("This page stopped working", Rect::new(page.x, r.y - 104.0, page.w, 48.0), if page.w > 480.0 { Font::Display } else { Font::Title }, t.text, Align::Center);
+        c.text("Your other tabs are fine. Reloading usually fixes it.", Rect::new(page.x, r.y - 50.0, page.w, 24.0), Font::Body, t.dim, Align::Center);
+        c.main_button(r, "Reload", Font::Strong, t.main, w.hover == Hit::Retry);
     } else if let Some(hop) = app.hop.as_ref().filter(|_| tab.is_arriving()) {
         c.frame(&hop.frames, 16, hop.frame, hop_rect(page));
     }
@@ -1045,6 +1143,9 @@ fn paint_profile(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
     if let Some(logo) = &app.logo {
         c.image(logo, Rect::new(r.x + 5.0, r.y + 4.0, 22.0, 22.0), 1.0);
     }
+    if r.w < 40.0 {
+        return;
+    }
     let name = if w.private { "Private" } else { app.profile_of(&w.profile).map_or("", |p| p.name.as_str()) };
     let used = c.text(name, Rect::new(r.x + 34.0, r.y, (r.w - 50.0).max(0.0), r.h), Font::Strong, t.text, Align::Left);
     if !w.private {
@@ -1066,12 +1167,15 @@ fn paint_sidebar(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
     for (id, r) in &l.tiles {
         let Some(tab) = find(*id) else { continue };
         let active = w.active == Some(*id);
-        c.round(*r, 10.0, if active { t.card } else { tile_base(t) });
+        if active && !t.dark {
+            c.lift(*r, 10.0, 0.5);
+        }
+        c.round(*r, 10.0, if active { t.tab } else { tile_base(t) });
         if w.hover == Hit::Tab(*id) && !active {
             c.round(*r, 10.0, t.hover);
         }
         if active {
-            c.outline(*r, 10.0, t.accent.alpha(0.55));
+            c.outline(*r, 10.0, t.accent.alpha(0.6));
         }
         tab_icon(c, tab, r.center(18.0, 18.0), t);
     }
@@ -1080,7 +1184,8 @@ fn paint_sidebar(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
         for (id, block, head) in &l.groups {
             let Some(g) = w.groups.iter().find(|g| g.id == *id) else { continue };
             let color = GROUPS[g.color as usize % GROUPS.len()];
-            c.round(*block, 10.0, color.alpha(if t.dark { 0.26 } else { 0.19 }));
+            c.round(*block, 10.0, tile_base(t));
+            c.outline(*block, 10.0, color.alpha(if t.dark { 0.6 } else { 0.45 }));
             let hovered = matches!(w.hover, Hit::Group(i) | Hit::GroupAdd(i) if i == *id);
             c.round(Rect::new(head.x + 13.0, head.y + 12.0, 10.0, 10.0), 3.5, color);
             c.text(group_name(g), Rect::new(head.x + 33.0, head.y, head.w - 92.0, head.h), Font::Strong, t.text, Align::Left);
@@ -1120,21 +1225,23 @@ fn paint_strip(app: &App, w: &Browser, l: &Layout, c: &Canvas) {
     for (id, r) in &l.tiles {
         let Some(tab) = w.tabs.iter().find(|t| t.id == *id) else { continue };
         if w.active == Some(*id) {
-            c.round(*r, 10.0, t.card);
+            c.round(*r, 10.0, t.tab);
         } else if w.hover == Hit::Tab(*id) {
             c.round(*r, 10.0, t.hover);
         }
         tab_icon(c, tab, r.center(16.0, 16.0), t);
     }
-    c.clip(l.list, || {
+    c.clip(Rect { x: l.list.x - 5.0, w: l.list.w + 10.0, h: STRIP, ..l.list }, || {
         for (id, block, head) in &l.groups {
             let Some(g) = w.groups.iter().find(|g| g.id == *id) else { continue };
             let color = GROUPS[g.color as usize % GROUPS.len()];
-            c.round(*block, 10.0, color.alpha(if t.dark { 0.3 } else { 0.22 }));
+            c.round(*block, 10.0, tile_base(t));
+            c.outline(*block, 10.0, color.alpha(if t.dark { 0.6 } else { 0.45 }));
             if w.hover == Hit::Group(*id) {
                 c.round(*head, 10.0, t.hover);
             }
-            c.text(group_name(g), Rect::new(head.x + 11.0, head.y, head.w - 16.0, head.h), Font::Strong, t.text, Align::Left);
+            c.round(Rect::new(head.x + 12.0, head.y + 11.0, 10.0, 10.0), 3.5, color);
+            c.text(group_name(g), Rect::new(head.x + 29.0, head.y, head.w - 34.0, head.h), Font::Strong, t.text, Align::Left);
         }
         for (id, r) in &l.tabs {
             if let Some(tab) = w.tabs.iter().find(|t| t.id == *id) {
@@ -1152,17 +1259,19 @@ fn paint_tab(w: &Browser, tab: &Tab, r: Rect, l: &Layout, c: &Canvas) {
     let hovered = matches!(w.hover, Hit::Tab(i) | Hit::TabClose(i) | Hit::TabSound(i) if i == tab.id);
     let dragged = w.dragging && w.pressed == Hit::Tab(tab.id);
     if active || beside {
-        c.round(r, 9.0, if active { t.card } else { t.card.alpha(0.55) });
-        if active {
-            c.outline(r, 9.0, t.line);
+        if active && !t.dark {
+            c.lift(r, 9.0, 0.5);
         }
+        c.round(r, 9.0, if active { t.tab } else { t.tab.alpha(t.tab.a * 0.5) });
     } else if hovered || dragged {
         c.round(r, 9.0, t.hover);
     } else if tab.split != 0 {
         c.round(r.inset(1.0, 1.0), 9.0, tile_base(t));
     }
     let roomy = r.w > 90.0;
-    let pad = if r.w < 46.0 { (r.w - 16.0) / 2.0 } else { 10.0 };
+    // Too little room for even a word: just the icon.
+    let tiny = r.w < 76.0;
+    let pad = if tiny { (r.w - 16.0) / 2.0 } else { 10.0 };
     tab_icon(c, tab, Rect::new(r.x + pad, r.y + r.h / 2.0 - 8.0, 16.0, 16.0), t);
     let mut right = r.right() - 9.0;
     if (hovered && roomy) || (active && !roomy && r.w > 60.0 && l.strip.w > 0.0) {
@@ -1180,6 +1289,9 @@ fn paint_tab(w: &Browser, tab: &Tab, r: Rect, l: &Layout, c: &Canvas) {
     }
     let quiet = tab.asleep || tab.is_unloaded();
     let label = if dragged && w.over_page { "Drop to show side by side" } else { tab.label() };
+    if tiny {
+        return;
+    }
     let x = r.x + pad + 24.0;
     c.text(label, Rect::new(x, r.y, (right - x).max(0.0), r.h), Font::Body, if active || !quiet { t.text } else { t.dim }, Align::Left);
 }
@@ -1232,9 +1344,9 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
     if let Some(tab) = tab.filter(|_| live) {
         // "Group / site / Page title", with the site always strongest.
         if w.hover == Hit::Address {
-            c.round(l.address, 8.0, t.hover);
+            c.round(Rect { w: w.address_w.get(), ..l.address }, 8.0, t.hover);
         }
-        let mut x = l.address.x + 10.0;
+        let mut x = l.address.x + 11.0;
         let end = l.address.right() - 8.0;
         let put = |s: &str, font, color, x: &mut f32| {
             *x += c.text(s, Rect::new(*x, l.address.y, end - *x, l.address.h), font, color, Align::Left);
@@ -1257,6 +1369,7 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
             put("  /  ", Font::Body, t.text.alpha(0.35), &mut x);
             put(title, Font::Body, t.dim, &mut x);
         }
+        w.address_w.set((x + 11.0 - l.address.x).max(160.0).min(l.address.w));
 
         let n = tab.shared.blocked.get();
         let on = tab.shared.shielded.get();
@@ -1269,8 +1382,7 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
             c.text(&count_label(n), Rect::new(icon.right() - 3.0, icon.y, l.shield.right() - icon.right(), 30.0), Font::Small, t.dim, Align::Left);
         }
         if l.get_extension.w > 0.0 {
-            c.round(l.get_extension, 9.0, t.text.alpha(if w.hover == Hit::GetExtension { 1.0 } else { 0.88 }));
-            c.text(if app.ext.busy { "Fetching…" } else { "Add to Frog" }, l.get_extension, Font::Strong, t.card, Align::Center);
+            c.main_button(l.get_extension, if app.ext.busy { "Fetching…" } else { "Add to Frog" }, Font::Strong, t.main, w.hover == Hit::GetExtension);
         }
     }
 
@@ -1316,11 +1428,8 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
 }
 
 fn paint_start(app: &App, w: &Browser, page: Rect, l: &Layout, active: bool, c: &Canvas) {
-    let t = w.theme;
-    // A glow of the theme's colours rising from the bottom of the page.
-    let glow = Rect::new(page.x, page.y + page.h * 0.35, page.w, page.h * 0.65);
-    c.fill(Rect::new(page.x, page.y, page.w, page.h * 0.35 + 1.0), t.card);
-    c.fill_vertical(glow, t.card, t.card.mix(t.top, 0.9));
+    let t = on_pond(w.theme);
+    let paper = w.theme.raised();
     if !active {
         c.text("New Tab", Rect::new(page.x, page.y + page.h * 0.4, page.w, 40.0), Font::Display, t.dim, Align::Center);
         return;
@@ -1328,23 +1437,32 @@ fn paint_start(app: &App, w: &Browser, page: Rect, l: &Layout, active: bool, c: 
 
     let b = l.start_box;
     let greeting = if w.private { "Browsing privately" } else { greeting() };
-    c.text(greeting, Rect::new(page.x, b.y - 92.0, page.w, 56.0), Font::Display, t.text, Align::Center);
-    c.round(b, 16.0, t.raised().card);
-    c.outline(b, 16.0, t.line);
-    c.icon(glyph::SEARCH, Rect::new(b.x + 14.0, b.y, 24.0, b.h), t.dim);
+    c.text(greeting, Rect::new(page.x, b.y - 88.0, page.w, 60.0), Font::Display, t.text, Align::Center);
+    // The palette opens right over this, and Windows rounds its corners by eight.
+    c.lift(b, 8.0, 1.6);
+    c.round(b, 8.0, paper.card);
+    if paper.dark {
+        c.outline(b, 8.0, paper.line);
+    }
+    c.icon(glyph::SEARCH, Rect::new(b.x + 18.0, b.y, 16.0, b.h), paper.dim);
     let hint = format!("Search {} or enter an address", app.settings.search_name());
-    c.text(&hint, Rect::new(b.x + 50.0, b.y, b.w - 64.0, b.h), Font::Input, t.dim, Align::Left);
+    c.text(&hint, Rect::new(b.x + 50.0, b.y, b.w - 64.0, b.h), Font::Input, paper.dim, Align::Left);
 
     for (i, (r, (site, icon))) in l.sites.iter().zip(&app.sites).enumerate() {
         let tile = Rect::new(r.x + 19.0, r.y + 6.0, 52.0, 52.0);
-        c.round(tile, 15.0, t.raised().card);
-        c.outline(tile, 15.0, t.line);
-        if w.hover == Hit::Site(i) {
-            c.round(tile, 15.0, t.hover);
+        let over = w.hover == Hit::Site(i);
+        c.lift(tile, 15.0, if over { 2.4 } else { 1.2 });
+        c.round(tile, 15.0, paper.card);
+        if over || paper.dark {
+            c.outline(tile, 15.0, if over { paper.accent } else { paper.line });
         }
         match icon {
             Some(icon) => c.image(icon, tile.center(24.0, 24.0), 1.0),
-            None => c.icon(site_glyph(&site.url), tile, t.dim),
+            // Its initial, until the site has been seen and its icon kept.
+            None => {
+                let first: String = site.title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                c.text(&first, tile, Font::Title, paper.accent, Align::Center);
+            }
         }
         c.text(&site.title, Rect::new(r.x + 4.0, tile.bottom() + 4.0, r.w - 8.0, 20.0), Font::Small, t.text, Align::Center);
     }
@@ -1687,9 +1805,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let minimized = wp.0 == SIZE_MINIMIZED as usize;
             let update = move |a: &mut App| {
                 a.on_minimized(hwnd, minimized);
+                if let Some(w) = a.win(hwnd).filter(|_| !minimized) {
+                    w.scroll_to_active = true;
+                }
                 if !minimized {
                     a.relayout(hwnd);
                     a.queue_save();
+                    crate::popup::follow(a, hwnd);
                 }
             };
             if app::try_with(update).is_none() {
@@ -1707,6 +1829,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 crate::peek::place(a, hwnd);
                 crate::update::place(a, hwnd);
+                crate::popup::follow(a, hwnd);
             });
             done
         }
@@ -1717,6 +1840,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             done
         }
         WM_DPICHANGED => {
+            // Its letters were made for the other screen.
+            app::try_with(|a| a.close_popup());
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             done
@@ -1823,6 +1948,16 @@ mod tests {
         let before = ids(&b);
         b.tidy();
         assert_eq!(ids(&b), before, "settled");
+    }
+
+    #[test]
+    fn the_active_tab_scrolls_into_view() {
+        assert_eq!(into_view(0.0, 500.0, 100.0, 300.0, 900.0), 300.0);
+        assert_eq!(into_view(700.0, 500.0, 100.0, 300.0, 900.0), 500.0);
+        assert_eq!(into_view(400.0, 500.0, 100.0, 300.0, 900.0), 400.0);
+        // A window so narrow that the tab is longer than the list.
+        assert_eq!(into_view(0.0, 500.0, 150.0, 90.0, 900.0), 500.0);
+        assert_eq!(into_view(0.0, 0.0, 150.0, 0.0, 150.0), 0.0);
     }
 
     #[test]

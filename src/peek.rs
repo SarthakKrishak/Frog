@@ -2,7 +2,6 @@
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -46,10 +45,7 @@ pub fn register() -> Result<()> {
 impl Peek {
     pub fn new(owner: HWND, tab: Tab, theme: Theme, fixed: Option<(f32, f32)>) -> Result<Self> {
         let hwnd = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Frog"), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 10, 10, Some(owner), None, None, None)? };
-        unsafe {
-            let round = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
-        }
+        crate::popup::dress(hwnd, theme.raised(), theme.text.alpha(0.16));
         Ok(Self { hwnd, tab, theme, owner, fixed, hover: None })
     }
 

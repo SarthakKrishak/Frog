@@ -282,6 +282,8 @@ pub struct App {
     pub card_timer: Option<usize>,
     pub hop: Option<Hop>,
     hop_queued: bool,
+    /// The new tab page's picture, while one is showing.
+    pub pond: Option<window::Pond>,
     /// The new tab page's sites with their icons.
     pub sites: Vec<(Site, Option<ID2D1Bitmap>)>,
     pub ext: ext::State,
@@ -348,7 +350,8 @@ impl App {
         let store = Store::open(&dir)?;
         let settings = store.load_settings();
         let gfx = Gfx::new().map_err(|e| e.message())?;
-        let logo = gfx.decode(include_bytes!("../assets/logo-256.png"), 128).ok();
+        // As large as the update notice shows it, so it stays smooth.
+        let logo = gfx.decode(include_bytes!("../assets/logo-256.png"), 38 * unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } / 96).ok();
         let app = Self {
             store,
             settings,
@@ -360,6 +363,7 @@ impl App {
             card_timer: None,
             hop: None,
             hop_queued: false,
+            pond: None,
             sites: Vec::new(),
             ext: ext::State::default(),
             usage: usage::State::default(),
@@ -789,6 +793,7 @@ impl App {
     }
 
     fn on_page_ready(&mut self, hwnd: HWND, id: TabId, web: Option<Web>) {
+        let paper = self.win(hwnd).map_or(crate::theme::rgb(0xFFFFFF), |w| w.theme.card);
         let opener = self.openers.remove(&id);
         // The tab may have been closed, or sent to a page of the other kind, meanwhile.
         let Some(tab) = self.tab(hwnd, id) else { return };
@@ -804,6 +809,9 @@ impl App {
         }
         // A window opened by a script may stay empty for good, so it doesn't wait to be shown.
         tab.arrived = opener.is_some() || web.internal;
+        if web.internal {
+            web.set_background(paper);
+        }
         if !opener.is_some_and(|o| o.give(&web)) {
             web.navigate(&tab.url);
         }
@@ -1782,7 +1790,7 @@ impl App {
     }
 
     pub fn sleeping_count(&self) -> usize {
-        self.windows.iter().flat_map(|w| &w.tabs).filter(|t| t.asleep || (t.is_unloaded() && !t.pinned)).count()
+        self.windows.iter().flat_map(|w| &w.tabs).filter(|t| t.asleep || (t.is_unloaded() && !t.crashed && !t.is_blank())).count()
     }
 
     pub fn engine(&self) -> Option<&ICoreWebView2Environment> {

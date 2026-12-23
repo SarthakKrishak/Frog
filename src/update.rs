@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -19,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::app::{self, App, Target};
 use crate::dispatch::{after, cancel, from_worker, later};
 use crate::gfx::{Align, Canvas, Font, Rect};
-use crate::theme::{rgb, Theme};
+use crate::theme::Theme;
 use crate::util::{h, unix_now};
 use crate::window;
 use crate::{net, setup};
@@ -345,7 +344,7 @@ fn words(u: &State) -> Option<Words> {
 
 impl Words {
     fn height(&self) -> f32 {
-        44.0 + self.lines.len() as f32 * 20.0 + if self.percent.is_some() { 26.0 } else { 0.0 } + if self.buttons.is_empty() { 0.0 } else { 56.0 }
+        48.0 + self.lines.len() as f32 * 20.0 + if self.percent.is_some() { 26.0 } else { 0.0 } + if self.buttons.is_empty() { 0.0 } else { 56.0 }
     }
 
     fn rects(&self, measure: impl Fn(&str) -> f32) -> Vec<(Rect, Button, &'static str)> {
@@ -386,10 +385,7 @@ fn show(app: &mut App) {
         let (owner, theme) = (w.hwnd, w.theme.raised());
         let made = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!(""), WS_POPUP, 0, 0, 10, 10, Some(owner), None, None, None) };
         let Ok(hwnd) = made else { return };
-        unsafe {
-            let round = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
-        }
+        crate::popup::dress(hwnd, theme, theme.text.alpha(0.16));
         app.update.toast = Some(Toast { hwnd, owner, theme, hover: None });
     }
     if let Some(t) = &app.update.toast {
@@ -467,9 +463,9 @@ fn paint(app: &App, t: &Toast, words: &Words, c: &Canvas) {
     if let Some(logo) = &app.logo {
         c.image(logo, Rect::new(16.0, 16.0, 38.0, 38.0), 1.0);
     }
-    c.text(&words.title, Rect::new(LEFT, 13.0, WIDTH - LEFT - 14.0, 24.0), Font::Strong, theme.text, Align::Left);
+    c.text(&words.title, Rect::new(LEFT, 9.0, WIDTH - LEFT - 14.0, 30.0), Font::Title, theme.text, Align::Left);
     for (i, line) in words.lines.iter().enumerate() {
-        c.text(line, Rect::new(LEFT, 37.0 + i as f32 * 20.0, WIDTH - LEFT - 12.0, 20.0), Font::Small, theme.dim, Align::Left);
+        c.text(line, Rect::new(LEFT, 40.0 + i as f32 * 20.0, WIDTH - LEFT - 12.0, 20.0), Font::Small, theme.dim, Align::Left);
     }
     if let Some(n) = words.percent {
         let track = Rect::new(LEFT, words.height() - 28.0, WIDTH - LEFT - 20.0, 6.0);
@@ -479,9 +475,7 @@ fn paint(app: &App, t: &Toast, words: &Words, c: &Canvas) {
     for (i, (r, b, label)) in words.rects(|s| c.measure(s, Font::Strong)).into_iter().enumerate() {
         let hover = t.hover == Some(b);
         if i == 0 {
-            c.round(r, 9.0, if hover { theme.accent.mix(theme.text, 0.12) } else { theme.accent });
-            let ink = if theme.accent.luminance() > 0.45 { rgb(0x14201A) } else { rgb(0xFFFFFF) };
-            c.text(label, r, Font::Strong, ink, Align::Center);
+            c.main_button(r, label, Font::Strong, theme.main, hover);
         } else {
             if hover {
                 c.round(r, 9.0, theme.hover);

@@ -1,22 +1,21 @@
 //! Floating surfaces: the command palette (address bar, search and tab switcher in one),
 //! menus and the shield panel. One is open at a time.
 
-use std::cell::Cell;
-
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETSEL, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::Shell::DefSubclassProc;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{self, App, Cmd, GroupCmd, GroupId, Pane, TabCmd, TabId};
 use crate::dispatch::later;
+use crate::field;
 use crate::gfx::{Align, Canvas, Font, Rect};
 use crate::keys;
 use crate::theme::{rgb, Color, Theme, GROUPS, PALETTES};
@@ -25,17 +24,29 @@ use crate::util::{h, resolve_input, short_host};
 use crate::window::{self, glyph, group_digits, group_name, site_glyph};
 
 const CLASS: PCWSTR = w!("FrogPopup");
-const FIELD_H: f32 = 56.0;
-const ROW_H: f32 = 40.0;
 const MENU_ROW_H: f32 = 34.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     /// Over the start page; what's picked opens in the blank tab.
     NewTab,
-    /// Under the toolbar, holding the current address.
+    /// In the toolbar, holding the current address.
     Address,
 }
+
+/// The measures of a palette, which is large over the start page and as high as the toolbar in it.
+#[derive(Clone, Copy)]
+struct Field {
+    h: f32,
+    row: f32,
+    /// Where icons start, and the text beside them.
+    icon: f32,
+    text: f32,
+    letters: f32,
+}
+
+const LARGE: Field = Field { h: 56.0, row: 42.0, icon: 18.0, text: 50.0, letters: 16.0 };
+const SMALL: Field = Field { h: 36.0, row: 36.0, icon: 11.0, text: 37.0, letters: 14.0 };
 
 /// What a name is being typed for.
 #[derive(Clone, PartialEq, Debug)]
@@ -65,20 +76,23 @@ enum Row {
     Text(String),
     /// Colours to pick from.
     Swatches { colors: Vec<Color>, selected: Option<usize>, pick: Box<dyn Fn(u8) -> Cmd> },
-    Toggle { label: String, on: bool, cmd: Cmd },
+    Toggle { glyph: &'static str, label: String, on: bool, cmd: Cmd },
     Head { title: String, detail: String },
     Line,
 }
+
+/// Above the first row of a menu and below the last.
+const MENU_PAD: f32 = 7.0;
 
 impl Row {
     fn height(&self) -> f32 {
         match self {
             Row::Item { .. } => MENU_ROW_H,
-            Row::Toggle { .. } => 44.0,
+            Row::Toggle { .. } => 38.0,
             Row::Swatches { .. } => 38.0,
             Row::Text(_) => 26.0,
-            Row::Head { .. } => 58.0,
-            Row::Line => 9.0,
+            Row::Head { .. } => 60.0,
+            Row::Line => 11.0,
         }
     }
     fn cmd(&self) -> Option<Cmd> {
@@ -90,7 +104,7 @@ impl Row {
 }
 
 enum Kind {
-    Palette { edit: HWND, initial: String, typed: String, written: String, list: Vec<Suggestion>, naming: Option<Naming> },
+    Palette { edit: HWND, field: Field, icon: Option<ID2D1Bitmap>, initial: String, typed: String, written: String, list: Vec<Suggestion>, naming: Option<Naming> },
     Menu { rows: Vec<Row> },
     Usage(usage::Panel),
 }
@@ -102,11 +116,6 @@ pub struct Popup {
     kind: Kind,
     selected: Option<usize>,
     size: (f32, f32),
-}
-
-thread_local! {
-    /// Text colour, background and brush for the edit control, which asks for them mid-call.
-    static EDIT_STYLE: Cell<(COLORREF, COLORREF, HBRUSH, HFONT)> = Cell::default();
 }
 
 pub fn register() -> Result<()> {
@@ -122,6 +131,16 @@ pub fn register() -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// Rounds off a floating window and gives it a fine edge. Windows adds the shadow.
+pub fn dress(hwnd: HWND, t: Theme, edge: Color) {
+    let round = DWMWCP_ROUND;
+    let border = t.card.mix(edge.alpha(1.0), edge.a).colorref();
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, 4);
+    }
 }
 
 /// Creates the popup window at `r`, in the owner's DIPs.
@@ -145,31 +164,59 @@ fn create(app: &mut App, owner: HWND, r: Rect) -> Option<(HWND, Theme)> {
             None,
             None,
         ).ok()?;
-        let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
-        let border = theme.card.mix(theme.text.alpha(1.0), 0.16).colorref();
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, 4);
+        dress(hwnd, theme, theme.text.alpha(0.16));
         Some((hwnd, theme))
     }
 }
 
 // ---- Palette -----------------------------------------------------------------------------------
 
+/// Where the search box goes in its window.
+fn palette_rect(l: &window::Layout, mode: Mode) -> (Rect, Field) {
+    match mode {
+        Mode::NewTab => (l.start_box, LARGE),
+        // Exactly over the address, or a little wider where that's too narrow to type in.
+        Mode::Address => {
+            let width = l.address.w.max(300.0).min(l.size.w - 16.0);
+            (Rect::new(l.address.x.min(l.size.w - width - 8.0).max(8.0), l.bar.y + (l.bar.h - SMALL.h) / 2.0, width, SMALL.h), SMALL)
+        }
+    }
+}
+
 pub fn open_palette(app: &mut App, owner: HWND, mode: Mode) {
     let settings = app.settings.clone();
     let Some(w) = app.win(owner) else { return };
-    let l = w.layout(&settings);
-    let url = w.active_tab().map(|t| t.url.clone()).unwrap_or_default();
-    let r = match mode {
-        Mode::NewTab => Rect { h: FIELD_H, ..l.start_box },
-        Mode::Address => {
-            let width = (l.page.w - 24.0).clamp(280.0, 620.0);
-            Rect::new((l.address.x - 14.0).min(l.size.w - width - 12.0).max(8.0), l.bar.y + 4.0, width, FIELD_H)
-        }
-    };
-    let initial = if mode == Mode::Address { url } else { String::new() };
+    let (r, field) = palette_rect(&w.layout(&settings), mode);
+    let (url, icon) = w.active_tab().map(|t| (t.url.clone(), t.icon.clone())).unwrap_or_default();
+    let (initial, icon) = if mode == Mode::Address { (url, icon) } else { Default::default() };
     let hint = format!("Search {} or enter an address", settings.search_name());
-    open_field(app, owner, r, initial, &hint, None);
+    open_field(app, owner, r, field, initial, icon, &hint, None);
+}
+
+/// Keeps the search box in its place when its window moves or changes size. Menus close.
+pub fn follow(app: &mut App, owner: HWND) {
+    let settings = app.settings.clone();
+    let Some(p) = app.popup.as_ref().filter(|p| p.owner == owner) else { return };
+    let Kind::Palette { edit, field, naming: None, .. } = &p.kind else { return app.close_popup() };
+    let (hwnd, edit, field) = (p.hwnd, *edit, *field);
+    let mode = if field.h == LARGE.h { Mode::NewTab } else { Mode::Address };
+    let Some(w) = app.win(owner).filter(|w| !w.minimized && w.fullscreen.is_none()) else { return };
+    let (r, _) = palette_rect(&w.layout(&settings), mode);
+    if let Some(p) = &mut app.popup {
+        p.size.0 = r.w;
+    }
+    unsafe {
+        let dpi = GetDpiForWindow(owner).max(96);
+        let px = r.to_px(dpi);
+        let mut at = POINT { x: px.left, y: px.top };
+        let _ = ClientToScreen(owner, &mut at);
+        let _ = SetWindowPos(hwnd, None, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let mut line = RECT::default();
+        let _ = GetClientRect(edit, &mut line);
+        let k = dpi as f32 / 96.0;
+        let _ = SetWindowPos(edit, None, 0, 0, ((r.w - 14.0 - field.text) * k).round() as i32, line.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    resize_palette(app);
 }
 
 /// Asks for the name of a group or profile.
@@ -182,54 +229,35 @@ pub fn open_name(app: &mut App, owner: HWND, naming: Naming) {
         Naming::Profile(id) => (Some(l.profile), settings.profiles.iter().find(|p| p.id == *id).map(|p| p.name.clone()), "Name this profile"),
     };
     let at = at.unwrap_or(l.profile);
-    open_field(app, owner, Rect::new(at.x.min(l.size.w - 300.0).max(6.0), at.bottom() + 4.0, 290.0, FIELD_H), initial.unwrap_or_default(), hint, Some(naming));
+    open_field(app, owner, Rect::new(at.x.min(l.size.w - 260.0).max(6.0), at.bottom() + 4.0, 250.0, SMALL.h), SMALL, initial.unwrap_or_default(), None, hint, Some(naming));
 }
 
-fn open_field(app: &mut App, owner: HWND, r: Rect, initial: String, hint: &str, naming: Option<Naming>) {
+#[allow(clippy::too_many_arguments)]
+fn open_field(app: &mut App, owner: HWND, r: Rect, field: Field, initial: String, icon: Option<ID2D1Bitmap>, hint: &str, naming: Option<Naming>) {
     let Some((hwnd, theme)) = create(app, owner, r) else { return };
+    let is_name = naming.is_some();
+    if field.h == SMALL.h {
+        dress(hwnd, theme, theme.accent.alpha(0.8));
+    }
     unsafe {
-        let dpi = GetDpiForWindow(owner).max(96);
-        let k = dpi as f32 / 96.0;
-        let old = EDIT_STYLE.get();
-        let _ = DeleteObject(old.2.into());
-        let _ = DeleteObject(old.3.into());
-        let font = CreateFontW(
-            -(16.0 * k).round() as i32, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0,
-            w!("Segoe UI Variable Text"),
-        );
-        EDIT_STYLE.set((theme.text.colorref(), theme.card.colorref(), CreateSolidBrush(theme.card.colorref()), font));
-        let e = Rect::new(50.0, 16.0, r.w - 66.0, 24.0).to_px(dpi);
-        let instance = GetModuleHandleW(None).unwrap_or_default().into();
-        let Ok(edit) = CreateWindowExW(
-            Default::default(), w!("EDIT"), &h(&initial),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            e.left, e.top, e.right - e.left, e.bottom - e.top,
-            Some(hwnd), None, Some(instance), None,
-        ) else { return };
-        let hint = h(hint);
-        SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.as_ptr() as isize)));
-        SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
-        let _ = SetWindowSubclass(edit, Some(edit_proc), 1, 0);
+        let k = GetDpiForWindow(owner).max(96) as f32 / 96.0;
+        let px = |v: f32| (v * k).round() as i32;
+        let Ok(edit) = field::create(hwnd, px(field.text), px(r.w - 14.0), px(field.h), px(field.letters), &initial, hint, theme, Some(edit_proc)) else { return };
         app.popup = Some(Popup {
             hwnd,
             owner,
             theme,
             selected: None,
             size: (r.w, r.h),
-            kind: Kind::Palette { edit, typed: initial.clone(), written: initial.clone(), initial, list: vec![], naming },
+            kind: Kind::Palette { edit, field, icon, typed: initial.clone(), written: initial.clone(), initial, list: vec![], naming },
         });
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetFocus(Some(edit));
-        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-    }
-}
-
-fn edit_text(edit: HWND) -> String {
-    unsafe {
-        let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
-        let n = GetWindowTextW(edit, &mut buf);
-        String::from_utf16_lossy(&buf[..n as usize])
+        if is_name {
+            field::select(edit, 0, -1);
+        } else {
+            field::select_all(edit);
+        }
     }
 }
 
@@ -242,7 +270,7 @@ fn on_typed(app: &mut App) {
         return;
     }
     let edit = *edit;
-    let text = edit_text(edit);
+    let text = field::text(edit);
     if text == *written {
         return;
     }
@@ -261,8 +289,8 @@ fn on_typed(app: &mut App) {
         let from = text.encode_utf16().count();
         unsafe {
             let _ = SetWindowTextW(edit, &h(&shown));
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(from)), Some(LPARAM(-1)));
         }
+        field::select(edit, from as isize, -1);
     }
     let list = if text.trim().is_empty() || unchanged { vec![] } else { suggest(app, owner, text.trim(), completed) };
     if let Some(p) = &mut app.popup {
@@ -366,9 +394,9 @@ fn suggest(app: &mut App, owner: HWND, text: &str, completed: Option<String>) ->
 
 fn resize_palette(app: &mut App) {
     let Some(p) = &mut app.popup else { return };
-    let Kind::Palette { list, .. } = &p.kind else { return };
+    let Kind::Palette { list, field, .. } = &p.kind else { return };
     let rows = list.len() as f32;
-    let height = FIELD_H + if rows > 0.0 { rows * ROW_H + 13.0 } else { 0.0 };
+    let height = field.h + if rows > 0.0 { rows * field.row + 13.0 } else { 0.0 };
     p.size.1 = height;
     unsafe {
         let px = Rect::new(0.0, 0.0, p.size.0, height).to_px(GetDpiForWindow(p.owner).max(96));
@@ -383,7 +411,7 @@ fn choose(app: &mut App, i: Option<usize>, new_tab: bool) {
     let (owner, hwnd) = (p.owner, p.hwnd);
     match &p.kind {
         Kind::Palette { edit, naming: Some(naming), .. } => {
-            let (naming, name) = (naming.clone(), edit_text(*edit));
+            let (naming, name) = (naming.clone(), field::text(*edit));
             app.close_popup();
             app.set_name(owner, &naming, &name);
             app.focus_page(owner);
@@ -392,7 +420,7 @@ fn choose(app: &mut App, i: Option<usize>, new_tab: bool) {
             let pick = match i.and_then(|i| list.get(i)) {
                 Some(s) => s.pick.clone(),
                 None => {
-                    let text = edit_text(*edit);
+                    let text = field::text(*edit);
                     if text.trim().is_empty() || text == *initial {
                         app.close_popup();
                         return app.focus_page(owner);
@@ -449,10 +477,15 @@ fn choose(app: &mut App, i: Option<usize>, new_tab: bool) {
 
 // ---- Menus -------------------------------------------------------------------------------------
 
-fn open_menu(app: &mut App, owner: HWND, x: f32, y: f32, width: f32, rows: Vec<Row>) {
+fn open_menu(app: &mut App, owner: HWND, x: f32, y: f32, width: f32, mut rows: Vec<Row>) {
+    // Rows come and go, so a line may have nothing left to divide.
+    rows.dedup_by(|a, b| matches!((a, b), (Row::Line, Row::Line)));
+    while matches!(rows.last(), Some(Row::Line)) {
+        rows.pop();
+    }
     let settings = app.settings.clone();
     let Some(size) = app.win(owner).map(|w| w.layout(&settings).size) else { return };
-    let height = rows.iter().map(Row::height).sum::<f32>() + 12.0;
+    let height = rows.iter().map(Row::height).sum::<f32>() + 2.0 * MENU_PAD;
     let r = Rect::new(x.min(size.w - width - 8.0).max(4.0), y.min((size.h - height - 8.0).max(4.0)), width, height);
     let Some((hwnd, theme)) = create(app, owner, r) else { return };
     app.popup = Some(Popup { hwnd, owner, theme, kind: Kind::Menu { rows }, selected: None, size: (r.w, r.h) });
@@ -603,7 +636,7 @@ pub fn open_main_menu(app: &mut App, owner: HWND) {
     let settings = app.settings.clone();
     let Some(w) = app.win(owner) else { return };
     let l = w.layout(&settings);
-    let x = if l.sidebar.w > 0.0 { l.sidebar.right() - 40.0 } else if l.strip.w > 0.0 { l.profile.right() } else { l.card.x + 8.0 };
+    let x = l.menu.x;
     let marked = w.active_tab().map(|t| t.url.clone()).filter(|u| u.starts_with("http"));
     let top = settings.tabs_on_top;
     let tabs: usize = app.windows.iter().map(|w| w.tabs.iter().filter(|t| !t.is_blank()).count()).sum();
@@ -613,7 +646,7 @@ pub fn open_main_menu(app: &mut App, owner: HWND) {
         (n, z) => format!("{n} tabs, {z} asleep"),
     };
     let marked = marked.is_some_and(|u| app.store.is_bookmarked(&u));
-    let y = if l.strip.w > 0.0 { l.strip.bottom() } else { l.bar.y + 40.0 };
+    let y = l.menu.bottom() + 4.0;
     let newer = app.update.found.as_ref().map(|r| format!("Update to Frog {}", r.version));
     let mut rows = vec![
         Row::Head { title: format!("{} MB in use", group_digits(mb)), detail: asleep },
@@ -670,12 +703,9 @@ pub fn open_tab_menu(app: &mut App, owner: HWND, id: TabId, x: f32, y: f32) {
         rows.push(Row::Line);
         if t.web.is_some() {
             rows.push(item(if t.muted { glyph::SOUND } else { glyph::MUTED }, if t.muted { "Unmute" } else { "Mute" }, on(TabCmd::Mute)));
-            rows.push(Row::Line);
             rows.push(item(glyph::SLEEP, "Put to Sleep Now", on(TabCmd::Sleep)));
-        } else {
-            rows.push(Row::Line);
         }
-        rows.push(Row::Toggle { label: "Keep Awake".into(), on: t.keep_awake, cmd: on(TabCmd::KeepAwake) });
+        rows.push(Row::Toggle { glyph: glyph::USAGE, label: "Keep Awake".into(), on: t.keep_awake, cmd: on(TabCmd::KeepAwake) });
         rows.push(Row::Line);
     }
     rows.push(item(glyph::TAB, "Close Other Tabs", on(TabCmd::CloseOthers)));
@@ -701,7 +731,7 @@ pub fn open_shield_panel(app: &mut App, owner: HWND) {
     };
     let mut rows = vec![Row::Head { title: site, detail }, Row::Line];
     if settings.shields {
-        rows.push(Row::Toggle { label: "Shield for this site".into(), on, cmd: Cmd::ToggleShield });
+        rows.push(Row::Toggle { glyph: glyph::SHIELD, label: "Shield for this site".into(), on, cmd: Cmd::ToggleShield });
         rows.push(Row::Line);
     }
     rows.push(item(glyph::SETTINGS, "Shield Settings", Cmd::Settings));
@@ -767,7 +797,7 @@ pub fn put_usage(app: &mut App, mut panel: usage::Panel) {
 
 /// The `i`th colour in a row of them.
 fn swatch(row: Rect, i: usize) -> Rect {
-    Rect::new(row.x + 11.0 + i as f32 * 28.0, row.y + 10.0, 18.0, 18.0)
+    Rect::new(row.x + 10.0 + i as f32 * 29.0, row.y + 9.0, 20.0, 20.0)
 }
 
 fn paint(p: &Popup, c: &Canvas) {
@@ -775,24 +805,35 @@ fn paint(p: &Popup, c: &Canvas) {
     let (width, height) = p.size;
     c.fill(Rect::new(0.0, 0.0, width, height), t.card);
     match &p.kind {
-        Kind::Palette { list, naming, .. } => {
-            c.icon(if naming.is_some() { glyph::EDIT } else { glyph::SEARCH }, Rect::new(14.0, 0.0, 24.0, FIELD_H), t.dim);
+        Kind::Palette { list, naming, field, icon, initial, typed, .. } => {
+            // Whose address it is, or what Enter would open.
+            let lead = Rect::new(field.icon, field.h / 2.0 - 8.0, 16.0, 16.0);
+            let (bmp, sign) = match p.selected.and_then(|i| list.get(i)) {
+                _ if naming.is_some() => (&None, glyph::EDIT),
+                Some(s) => (&s.icon, s.glyph),
+                None if typed == initial && !initial.is_empty() => (icon, site_glyph(initial)),
+                None => (&None, glyph::SEARCH),
+            };
+            match bmp {
+                Some(bmp) => c.image(bmp, lead, 1.0),
+                None => c.icon(sign, lead, t.dim),
+            }
             if !list.is_empty() {
-                c.fill(Rect::new(0.0, FIELD_H, width, 1.0), t.line);
+                c.fill(Rect::new(field.icon, field.h, width - 2.0 * field.icon, 1.0), t.line);
             }
             for (i, s) in list.iter().enumerate() {
-                let r = Rect::new(6.0, FIELD_H + 7.0 + i as f32 * ROW_H, width - 12.0, ROW_H);
+                let r = Rect::new(6.0, field.h + 7.0 + i as f32 * field.row, width - 12.0, field.row);
                 if p.selected == Some(i) {
                     c.round(r, 8.0, t.hover);
                 }
-                let icon = Rect::new(r.x + 12.0, r.y + 12.0, 16.0, 16.0);
+                let icon = Rect::new(field.icon, r.y + r.h / 2.0 - 8.0, 16.0, 16.0);
                 match &s.icon {
                     Some(bmp) => c.image(bmp, icon, 1.0),
                     None => c.icon(s.glyph, icon, t.dim),
                 }
                 let hint_w = if s.hint.is_empty() { 0.0 } else { c.measure(s.hint, Font::Small) + 24.0 };
                 let end = r.right() - 12.0 - hint_w;
-                let mut x = r.x + 44.0;
+                let mut x = field.text;
                 let room = end - x - if s.detail.is_empty() { 0.0 } else { (c.measure(&s.detail, Font::Body) + 14.0).min(200.0) };
                 x += c.text(&s.title, Rect::new(x, r.y, room, r.h), Font::Body, t.text, Align::Left) + 10.0;
                 c.text(&s.detail, Rect::new(x, r.y, end - x, r.h), Font::Body, t.dim, Align::Left);
@@ -801,7 +842,7 @@ fn paint(p: &Popup, c: &Canvas) {
         }
         Kind::Usage(panel) => panel.paint(c, t, height, p.selected),
         Kind::Menu { rows } => {
-            let mut y = 6.0;
+            let mut y = MENU_PAD;
             for (i, row) in rows.iter().enumerate() {
                 let r = Rect::new(6.0, y, width - 12.0, row.height());
                 y += r.h;
@@ -814,12 +855,11 @@ fn paint(p: &Popup, c: &Canvas) {
                         c.text(label, Rect::new(r.x + 38.0, r.y, r.w - 48.0, r.h), Font::Body, t.text, Align::Left);
                         c.text(keys, Rect::new(r.x, r.y, r.w - 10.0, r.h), Font::Small, t.dim, Align::Right);
                     }
-                    Row::Toggle { label, on, .. } => {
-                        c.text(label, Rect::new(r.x + 10.0, r.y, r.w - 66.0, r.h), Font::Body, t.text, Align::Left);
+                    Row::Toggle { glyph, label, on, .. } => {
+                        c.icon(glyph, Rect::new(r.x + 8.0, r.y, 20.0, r.h), t.dim);
+                        c.text(label, Rect::new(r.x + 38.0, r.y, r.w - 92.0, r.h), Font::Body, t.text, Align::Left);
                         let track = Rect::new(r.right() - 48.0, r.y + r.h / 2.0 - 11.0, 38.0, 22.0);
-                        c.round(track, 11.0, if *on { t.accent } else { t.text.alpha(0.28) });
-                        let knob = if *on { track.right() - 19.0 } else { track.x + 3.0 };
-                        c.round(Rect::new(knob, track.y + 3.0, 16.0, 16.0), 8.0, t.card);
+                        c.switch(track, *on, t.main.0, t.text.alpha(0.28));
                     }
                     Row::Text(text) => {
                         c.round(Rect::new(r.x + 13.0, r.y + 11.0, 4.0, 4.0), 2.0, t.dim);
@@ -829,16 +869,16 @@ fn paint(p: &Popup, c: &Canvas) {
                         for (i, color) in colors.iter().enumerate() {
                             let dot = swatch(r, i);
                             if *selected == Some(i) {
-                                c.outline(dot.inset(-3.0, -3.0), 12.0, t.text.alpha(0.6));
+                                c.outline(dot.inset(-3.0, -3.0), 13.0, t.text.alpha(0.7));
                             }
-                            c.round(dot, 9.0, *color);
+                            c.round(dot, 10.0, *color);
                         }
                     }
                     Row::Head { title, detail } => {
-                        c.text(title, Rect::new(r.x + 10.0, r.y + 7.0, r.w - 20.0, 22.0), Font::Strong, t.text, Align::Left);
-                        c.text(detail, Rect::new(r.x + 10.0, r.y + 28.0, r.w - 20.0, 20.0), Font::Small, t.dim, Align::Left);
+                        c.text(title, Rect::new(r.x + 10.0, r.y + 5.0, r.w - 20.0, 28.0), Font::Title, t.text, Align::Left);
+                        c.text(detail, Rect::new(r.x + 10.0, r.y + 33.0, r.w - 20.0, 18.0), Font::Small, t.dim, Align::Left);
                     }
-                    Row::Line => c.fill(Rect::new(r.x + 4.0, r.y + 4.0, r.w - 8.0, 1.0), t.line),
+                    Row::Line => c.fill(Rect::new(r.x + 10.0, r.y + 5.0, r.w - 20.0, 1.0), t.line),
                 }
             }
         }
@@ -850,13 +890,13 @@ fn paint(p: &Popup, c: &Canvas) {
 impl Popup {
     fn row_at(&self, y: f32) -> Option<usize> {
         match &self.kind {
-            Kind::Palette { list, .. } => {
-                let i = ((y - FIELD_H - 7.0) / ROW_H).floor();
+            Kind::Palette { list, field, .. } => {
+                let i = ((y - field.h - 7.0) / field.row).floor();
                 (i >= 0.0 && (i as usize) < list.len()).then_some(i as usize)
             }
             Kind::Usage(panel) => panel.line_at(y),
             Kind::Menu { rows } => {
-                let mut top = 6.0;
+                let mut top = MENU_PAD;
                 for (i, r) in rows.iter().enumerate() {
                     if y >= top && y < top + r.height() {
                         return r.cmd().map(|_| i);
@@ -871,7 +911,7 @@ impl Popup {
     /// The command of the colour at a point, if there's one.
     fn swatch_at(&self, x: f32, y: f32) -> Option<Cmd> {
         let Kind::Menu { rows } = &self.kind else { return None };
-        let mut top = 6.0;
+        let mut top = MENU_PAD;
         for row in rows {
             if let Row::Swatches { colors, pick, .. } = row {
                 let r = Rect::new(6.0, top, self.size.0 - 12.0, row.height());
@@ -925,7 +965,7 @@ fn on_key(vk: VIRTUAL_KEY) -> bool {
         VK_ESCAPE => later(|| {
             app::try_with(|a| {
                 let owner = a.popup.as_ref().map(|p| p.owner);
-                let empty = matches!(a.popup.as_ref().map(|p| &p.kind), Some(Kind::Palette { edit, naming: None, .. }) if edit_text(*edit).is_empty());
+                let empty = matches!(a.popup.as_ref().map(|p| &p.kind), Some(Kind::Palette { edit, naming: None, .. }) if field::text(*edit).is_empty());
                 a.close_popup();
                 if let Some(owner) = owner {
                     if empty {
@@ -949,7 +989,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             if ctrl && vk == VK_A {
-                SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                field::select_all(hwnd);
                 return LRESULT(0);
             }
             // Browser shortcuts keep working while the palette is open.
@@ -968,12 +1008,12 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         // Keys handled above would beep, and Ctrl+Backspace would type a control character.
         WM_CHAR if matches!(wp.0, 1 | 9 | 13 | 27) => return LRESULT(0),
         WM_CHAR if wp.0 == 127 => {
-            let text = edit_text(hwnd);
+            let text = field::text(hwnd);
             let kept = text.trim_end().trim_end_matches(|c: char| c.is_alphanumeric());
             let kept = if kept.len() == text.trim_end().len() { &kept[..kept.char_indices().last().map_or(0, |(i, _)| i)] } else { kept };
             let _ = SetWindowTextW(hwnd, &HSTRING::from(kept));
             let end = kept.encode_utf16().count();
-            SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(end)), Some(LPARAM(end as isize)));
+            field::select(hwnd, end as isize, end as isize);
             return LRESULT(0);
         }
         _ => {}
@@ -1005,13 +1045,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             let _ = EndPaint(hwnd, &ps);
         }
-        WM_CTLCOLOREDIT => {
-            let (text, back, brush, _) = EDIT_STYLE.get();
-            let hdc = HDC(wp.0 as *mut _);
-            SetTextColor(hdc, text);
-            SetBkColor(hdc, back);
-            return LRESULT(brush.0 as isize);
-        }
+        WM_CTLCOLOREDIT => return field::color(HDC(wp.0 as *mut _)),
         WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => later(|| {
             app::try_with(on_typed);
         }),

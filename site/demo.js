@@ -28,7 +28,7 @@
     T('maps', 'Pond map, live', '#c8553d', 'M8 1a5 5 0 0 0-5 5c0 4 5 9 5 9s5-5 5-9a5 5 0 0 0-5-5z', { mem: 486, cpu: 23, heavy: 1 }),
   ];
   const GROUPS = { 'Lake weekend': '#d9503c', Launch: '#2f7fd6' };
-  const COLOURS = [['Lily', '#d5e8a9', '#f1f0d6', '#2b7a3a'], ['Pond', '#c6d8cd', '#eee8c6', '#0e7f54'], ['Dawn', '#f5ddb0', '#fbebd3', '#a4650b'], ['Coral', '#f7cdbb', '#fbe8dc', '#b2452a'], ['Rose', '#f3cbda', '#f9e5e3', '#b3306a'], ['Sky', '#c9ddf2', '#e8ebf7', '#2463cc'], ['Lilac', '#dacfee', '#f3e0e8', '#7445c4'], ['Graphite', '#d9dad8', '#ecece9', '#3d4340']];
+  const COLOURS = [['Lily', '#d5e8a9', '#f1f0d6', '#23803a'], ['Pond', '#bfddd0', '#eeebd0', '#0e7a5a'], ['Dawn', '#f5ddb0', '#fbebd3', '#9a5e0a'], ['Coral', '#f7cdbb', '#fbe8dc', '#b2452a'], ['Rose', '#f3cbda', '#f9e5e3', '#b3306a'], ['Sky', '#c9ddf2', '#e8ebf7', '#2463cc'], ['Lilac', '#dacfee', '#f3e0e8', '#7445c4'], ['Graphite', '#d9dad8', '#ecece9', '#3d4340']];
   const s = { panes: ['field'], active: 'field', before: 'trip', open: null, colour: 0, off: new Set(), typed: '', row: 0, wide: 50 };
   const tab = id => tabs.find(t => t.id === id), hot = t => t.heavy && !t.asleep, awake = () => tabs.filter(t => !t.asleep);
   const fav = t => `<span class="fav" style="background:${t.color}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${t.icon}"/></svg></span>`;
@@ -47,7 +47,7 @@
     let html = `<button type="button" class="who" data-do="colour" aria-label="Profile: Personal"><img src="img/logo.svg" alt=""><span>Personal</span>${g('down')}</button><div class="pins">${tabs.filter(t => t.pin).map(t => `<button type="button" class="${s.panes.includes(t.id) ? 'on' : ''} ${t.asleep ? 'asleep' : ''}" data-tab="${t.id}" title="${t.title}" aria-label="${t.title}">${fav(t)}${t.sound && !t.asleep ? `<span class="snd">${g('sound')}</span>` : ''}</button>`).join('')}</div>`;
     let group;
     for (const t of tabs.filter(t => !t.pin)) {
-      if (t.group !== group) { if (group) html += '</div>'; if (t.group) html += `<div class="grp" style="background:color-mix(in srgb, ${GROUPS[t.group]} 21%, #0000)"><span><i style="background:${GROUPS[t.group]}"></i>${t.group}</span>`; group = t.group; }
+      if (t.group !== group) { if (group) html += '</div>'; if (t.group) html += `<div class="grp" style="--g:${GROUPS[t.group]}"><span><i style="background:${GROUPS[t.group]}"></i>${t.group}</span>`; group = t.group; }
       html += one(t);
     }
     redraw(side, html + (group ? '</div>' : '') + `<button type="button" class="tab" data-do="find" title="New tab" style="opacity:.62">${g('plus')}<b>New Tab</b></button>`);
