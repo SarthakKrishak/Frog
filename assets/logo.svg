@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1=".2" y1="0" x2=".62" y2="1">
+      <stop offset="0" stop-color="#E9FC9C"/>
+      <stop offset=".55" stop-color="#BDF052"/>
+      <stop offset="1" stop-color="#84D63C"/>
+    </linearGradient>
+    <linearGradient id="frog" x1=".2" y1="0" x2=".5" y2="1">
+      <stop offset="0" stop-color="#14533C"/>
+      <stop offset="1" stop-color="#07301F"/>
+    </linearGradient>
+  </defs>
+  <path d="M256 8C436 8 504 76 504 256S436 504 256 504 8 436 8 256 76 8 256 8Z" fill="url(#tile)"/>
+  <!-- Mid-leap: the hind leg has just pushed off and the arm reaches ahead -->
+  <g transform="translate(4 6)">
+    <g fill="none" stroke="#07301F" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M200 300L160 334 136 386 92 400" stroke-width="36"/>
+      <path d="M318 290L366 326 408 320" stroke-width="30"/>
+    </g>
+    <path d="M142 316C142 234 208 166 296 148C297 108 328 88 360 96C389 103 404 128 401 153C436 163 457 186 453 207C445 254 372 302 286 324C230 339 142 354 142 316Z" fill="url(#frog)"/>
+    <circle cx="354" cy="141" r="17" fill="#E9FC9C"/>
+  </g>
+</svg>

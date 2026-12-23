@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Welcome to Frog</title>
+<link rel="icon" href="logo.svg"><link rel="stylesheet" href="page.css">
+<body data-page="welcome">
+<main id="steps">
+<section data-step>
+  <img class="hop" src="logo.svg" alt="" width="92" height="92">
+  <h1>Welcome to Frog</h1>
+  <p class="lead">A quiet, quick browser. Three small choices and you're in.</p>
+  <button class="main" data-next>Get started</button>
+</section>
+<section data-step hidden>
+  <h1>Pick your colour</h1>
+  <p class="lead">You can give every profile its own.</p>
+  <div class="themes big" role="group" aria-label="Colour"></div>
+  <div class="range"><label for="intensity">Strength</label><input type="range" id="intensity" data-key="intensity" data-number min="0" max="100" step="10"></div>
+  <button class="main" data-next>Next</button>
+</section>
+<section data-step hidden>
+  <h1>Where should tabs go?</h1>
+  <p class="lead">Press Ctrl+Shift+Y any time to switch.</p>
+  <div class="choices">
+    <button id="side"><span class="mock side"><i></i><i></i><i></i><b></b></span>In a sidebar</button>
+    <button id="top"><span class="mock top"><i></i><i></i><i></i><b></b></span>Along the top</button>
+  </div>
+  <button class="main" data-next>Next</button>
+</section>
+<section data-step hidden>
+  <h1>Bring your things over</h1>
+  <p class="lead">Bookmarks and history. Passwords stay in your old browser.</p>
+  <div id="imports" class="stack"></div>
+  <p class="note" id="import-note" role="status"></p>
+  <button class="main" id="done">Start browsing</button>
+</section>
+</main>
+<script src="page.js"></script><script src="welcome.js"></script>
+</body>
+</html>

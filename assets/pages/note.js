@@ -1,0 +1,11 @@
+'use strict';
+const id = location.pathname.replace(/\W/g, '');
+const box = $('note');
+let timer, loaded = false;
+const save = () => { clearTimeout(timer); if (loaded) send('save-note', { id, body: box.innerText }); };
+const name = () => { document.title = box.innerText.trim().split('\n')[0].slice(0, 60) || 'Note'; };
+box.oninput = () => { name(); clearTimeout(timer); timer = setTimeout(save, 500); };
+addEventListener('pagehide', save);
+addEventListener('blur', save);
+on.note = ({ body }) => { if (!loaded) { box.innerText = body; loaded = true; name(); box.focus(); } };
+send('note', { id });

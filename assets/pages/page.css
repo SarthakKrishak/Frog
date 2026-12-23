@@ -1,0 +1,72 @@
+:root { color-scheme: light dark; --card: #fcfcfa; --text: #1b211e; --accent: #0e7f54;
+  --dim: color-mix(in srgb, var(--text) 62%, transparent); --line: color-mix(in srgb, var(--text) 11%, transparent);
+  --fill: color-mix(in srgb, var(--text) 6%, transparent); }
+* { box-sizing: border-box; }
+html { background: var(--card); color: var(--text); }
+body { font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", sans-serif; max-width: 680px; margin: 0 auto; padding: 56px 28px 96px; }
+h1 { font: 400 38px/1.15 "Sitka Display", Georgia, serif; margin: 0 0 36px; text-wrap: balance; }
+h2 { font: 400 22px/1.3 "Sitka Heading", Georgia, serif; margin: 44px 0 6px; }
+[hidden] { display: none !important; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.row > :last-child { flex: none; }
+.row p, .note { margin: 0; color: var(--dim); font-size: 13px; }
+.row strong { font-weight: 500; }
+select, button, input[type=search], input[type=url] { font: inherit; color: inherit; background: var(--fill); border: 1px solid transparent; border-radius: 9px; padding: 7px 12px; }
+select option { background: var(--card); color: var(--text); }
+button { cursor: pointer; }
+button:hover, select:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+button:disabled { opacity: .5; cursor: default; }
+button.danger { background: #b3261e; color: #fff; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type=url] { width: 260px; }
+.switch { appearance: none; width: 40px; height: 24px; border-radius: 12px; background: color-mix(in srgb, var(--text) 28%, transparent); position: relative; cursor: pointer; margin: 0; }
+.switch::after { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 18px; border-radius: 9px; background: var(--card); transition: translate .12s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { translate: 16px 0; }
+.themes { display: flex; gap: 10px; }
+.themes button { width: 38px; height: 38px; padding: 0; border-radius: 12px; border: 1px solid var(--line); }
+.themes button[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sites { list-style: none; padding: 0; margin: 0; }
+.sites li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
+.search { width: 100%; font-size: 16px; padding: 13px 16px; border-radius: 14px; }
+.visit { display: flex; align-items: baseline; gap: 14px; padding: 7px 10px; margin: 0 -10px; border-radius: 9px; }
+.visit:hover { background: var(--fill); }
+.visit time { flex: none; width: 66px; color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.visit a { flex: 1; min-width: 0; color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.visit a span { color: var(--dim); margin-left: 8px; }
+.visit button { padding: 1px 9px; font-size: 12.5px; opacity: 0; }
+.visit:hover button, .visit button:focus-visible { opacity: 1; }
+footer { margin-top: 56px; display: flex; gap: 14px; align-items: center; color: var(--dim); font-size: 13px; }
+footer img { width: 34px; }
+@media (max-width: 560px) { .row { flex-wrap: wrap; } }
+h3 { font: 500 14px/1.4 inherit; font-weight: 500; margin: 24px 0 2px; }
+.lead { font-size: 16px; color: var(--dim); margin: -20px 0 24px; text-wrap: pretty; }
+input:not([type]), textarea { font: inherit; color: inherit; background: var(--fill); border: 1px solid transparent; border-radius: 9px; padding: 7px 12px; min-width: 0; }
+textarea { resize: vertical; }
+button.main { background: var(--accent); color: var(--card); font-weight: 500; padding: 10px 20px; border-radius: 12px; }
+button.main:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.buttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row.slim { min-height: 0; padding: 7px 0; }
+.keys { min-width: 130px; font-variant-numeric: tabular-nums; }
+.clash { color: #b3261e; margin-left: 10px; font-size: 12.5px; }
+.row > input:not([type]) { flex: 0 1 170px; }
+#profiles .themes button { width: 28px; height: 28px; border-radius: 9px; } #profiles .themes { gap: 7px; margin-left: auto; }
+#profiles .row > button { min-width: 82px; } #profiles .row > button[hidden] { display: block !important; visibility: hidden; }
+input[type=range] { accent-color: var(--accent); width: 180px; }
+#note { min-height: 70vh; font-size: 17px; line-height: 1.65; outline: none; white-space: pre-wrap; }
+#note:empty::before { content: attr(data-hint); color: var(--dim); }
+body[data-page=welcome] { max-width: none; min-height: 100vh; padding: 0; display: grid; place-items: center; text-align: center;
+  background: radial-gradient(120% 70% at 50% 108%, var(--top, transparent), transparent 70%), var(--card); }
+body[data-page=welcome] section { max-width: 560px; padding: 24px; animation: rise .35s ease-out; }
+body[data-page=welcome] h1 { font-size: 52px; margin: 20px 0 14px; } body[data-page=welcome] .lead { margin: 0 0 32px; }
+.themes.big { justify-content: center; flex-wrap: wrap; gap: 12px; margin-bottom: 28px; } .themes.big button { width: 46px; height: 46px; border-radius: 15px; }
+.range { display: flex; gap: 14px; justify-content: center; margin-bottom: 32px; color: var(--dim); }
+.choices { display: flex; gap: 18px; justify-content: center; margin-bottom: 32px; }
+.choices button { padding: 14px 14px 12px; border-radius: 18px; } .choices button[aria-pressed=true] { outline: 2px solid var(--accent); }
+.mock { display: grid; gap: 5px; width: 190px; height: 118px; padding: 8px; margin-bottom: 10px; border-radius: 10px; background: linear-gradient(var(--top), var(--bottom)); }
+.mock i { background: color-mix(in srgb, var(--text) 24%, transparent); border-radius: 4px; } .mock b { background: var(--card); border-radius: 7px; }
+.mock.side { grid: repeat(3, 12px) 1fr / 46px 1fr; } .mock.side b { grid-area: 1 / 2 / 5 / 3; }
+.mock.top { grid: 12px 1fr / repeat(3, 1fr); } .mock.top b { grid-area: 2 / 1 / 3 / 4; }
+.stack { display: flex; justify-content: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; } #done { margin-top: 24px; }
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

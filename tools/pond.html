@@ -1,0 +1,91 @@
+<!doctype html><meta charset="utf-8"><title>pond</title><style>body{margin:0;background:#123}canvas{display:block}</style><canvas id="c"></canvas>
+<script>
+// Draws the website's pond, seen from above: open water in the middle, lily pads round the edge.
+// tools/pond.mjs renders its three scenes into site/img.
+const scene = new URLSearchParams(location.search).get('scene') ?? 'hero';
+const [W, H] = { hero: [2400, 1500], calm: [2400, 1100], tall: [900, 2400] }[scene];
+// x, y, radius (in widths of 1000), the way its notch faces, tint
+const PADS = {
+  hero: [[-18, 96, 104, .5, .2], [96, 214, 66, 2.2, .7], [20, 318, 88, -.7, .45], [156, 60, 40, 3.6, .9], [128, 402, 50, 1.1, .3], [-20, 500, 86, .2, .8], [212, 520, 62, 4.4, .55], [90, 590, 70, 2.7, .15],
+    [1012, 60, 92, 2.5, .6], [896, 128, 54, .9, .25], [985, 238, 76, 3.5, .85], [872, 312, 36, 5.2, .5], [930, 398, 62, 1.8, .1], [1024, 470, 84, 2.9, .65], [838, 560, 74, .3, .4], [960, 610, 60, 4.9, .9], [828, 30, 26, 1.2, .8], [214, 168, 20, 5.1, .4]],
+  tall: [[-70, 420, 165, .5, .3], [1050, 330, 150, 2.6, .7], [30, 640, 74, -.5, .8], [1040, 900, 170, 3.5, .2], [-60, 1130, 160, .3, .6], [985, 1180, 76, 2.9, .4], [40, 1420, 92, 1.2, .2], [1010, 1500, 130, 3.8, .8], [-20, 1800, 150, .4, .9], [1000, 1900, 140, 3.2, .3], [60, 2180, 130, 5.4, .6], [930, 2330, 150, 4.4, .5], [330, 2520, 110, 5.1, .3]],
+  calm: [[-10, 60, 96, .4, .3], [110, 140, 52, 2.4, .8], [30, 250, 78, -.6, .5], [150, 330, 58, 1.5, .2], [40, 440, 92, .1, .7], [212, 440, 40, 3.9, .4], [190, 36, 26, 4.6, .9],
+    [1010, 40, 88, 2.8, .7], [900, 96, 44, 1, .3], [970, 214, 72, 3.6, .15], [866, 250, 30, 5.6, .6], [900, 370, 70, 2, .85], [1016, 380, 66, 3, .45], [800, 450, 50, .5, .55]],
+}[scene];
+const BLOOMS = { hero: [[120, 296, 33, .2], [945, 306, 29, 1]], tall: [[88, 540, 52, .3], [925, 1335, 54, 1]], calm: [[98, 350, 30, .5], [838, 330, 26, 1.4]] }[scene];
+c.width = W; c.height = H; c.style.width = '100vw';
+const gl = c.getContext('webgl2', { preserveDrawingBuffer: true });
+const N = PADS.length, M = BLOOMS.length;
+const frag = `#version 300 es
+precision highp float; out vec4 o; uniform vec2 S; uniform vec4 pads[${N}]; uniform float tint[${N}]; uniform vec4 blooms[${M}];
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<6;i++){s+=a*n(p);p=mat2(1.6,1.2,-1.2,1.6)*p;a*=.5;}return s;}
+// Light bent by the surface, gathered into threads on the way down.
+float caustic(vec2 p){vec2 i=p;float c=0.;for(int k=0;k<5;k++){float t=2.3*(1.-3.5/float(k+1));i=p+vec2(cos(t-i.x)+sin(t+i.y),sin(t-i.y)+cos(t+i.x));c+=1./length(vec2(p.x/(sin(i.x+t)/.005),p.y/(cos(i.y+t)/.005)));}c/=5.;c=1.17-pow(c,1.4);return pow(abs(c),8.);}
+vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(c*p.x+s*p.y,-s*p.x+c*p.y);}
+// Distance to a pad's edge; q comes back with the notch along +x.
+float pad(vec2 p,vec4 d,out vec2 q){q=rot(p-d.xy,d.w);float a=atan(q.y,q.x),r=length(q);float R=d.z*(1.+.012*sin(a*5.+d.w*9.)+.008*sin(a*11.+d.x)+.004*sin(a*23.));
+  float e=r-R; float w=.17*smoothstep(-.08,1.,r/R)+.015; float notch=(abs(a)-w)*r; float round_=d.z*.05; // the notch closes softly at the middle
+  float cut=-notch; float k=round_; float m=clamp(.5+.5*(cut-e)/k,0.,1.); return mix(e,cut,m)+k*m*(1.-m);}
+void main(){
+  vec2 uv=gl_FragCoord.xy/S.x*1000.; uv.y=S.y/S.x*1000.-uv.y; float hh=S.y/S.x*1000.;
+  vec2 mid=(uv-vec2(500.,hh*.36))/vec2(620.,hh*.8);
+  float light=exp(-dot(mid,mid)*1.5);
+  float cloud=fbm(uv*.006+3.), fine=fbm(uv*.021+9.);
+  vec3 deep=vec3(.016,.110,.075), mids=vec3(.050,.262,.142), lit=vec3(.150,.440,.190);
+  vec3 col=mix(deep,mids,smoothstep(.0,.62,light+.35*(cloud-.5))); col=mix(col,lit,smoothstep(.45,1.15,light+.55*(cloud-.5))*.62);
+  // Weed far below
+  float weed=smoothstep(.52,.78,fbm(uv*vec2(.011,.009)+vec2(20.,4.)));col=mix(col,col*vec3(.55,.70,.66),weed*.55);
+  vec2 wq=uv*.030+vec2(cloud,fine)*1.1; float ca=clamp(caustic(mod(wq,6.28318)-250.)*.62,0.,1.); ca*=smoothstep(.30,.72,fbm(uv*.0075+vec2(2.,13.)));
+  col+=vec3(.20,.36,.19)*ca*(.10+.30*light);
+  // Shadows on the bottom, soft and moved away from the sun
+  float sh=0.,near=0.; for(int i=0;i<${N};i++){vec2 q;float d=pad(uv-vec2(9.,15.)*(.5+pads[i].z/90.),pads[i],q);sh=max(sh,1.-smoothstep(-16.,15.,d));float d2=pad(uv-vec2(1.6,2.6),pads[i],q);near=max(near,1.-smoothstep(-2.,4.5,d2));}
+  col*=1.-.52*sh; col*=1.-.45*near;
+  // Sky on the surface
+  float sky=smoothstep(.45,.9,fbm(uv*vec2(.0042,.012)+vec2(1.,7.)));col+=vec3(.42,.62,.50)*sky*.10*(.4+light);
+  float px=1000./S.x;
+  for(int i=0;i<${N};i++){vec4 P=pads[i];vec2 q;float d=pad(uv,P,q);if(d>3.)continue;
+    float r=length(q)/P.z,a=atan(q.y,q.x),t=tint[i];
+    vec3 g1=mix(vec3(.095,.325,.140),vec3(.260,.480,.165),t),g2=mix(vec3(.205,.470,.185),vec3(.470,.640,.265),t);
+    float grain=fbm(q*.16+P.xy),fg=fbm(q*.9+P.yx);
+    vec3 g=mix(g2,g1,smoothstep(.0,1.02,r+.38*(grain-.5)));g*=.90+.20*fg;
+    // Main veins fan out from the middle and fork before the edge
+    float vn=11.; float va=a/3.14159*vn; float wob=.10*sin(r*9.+floor(va)*2.)*r; float f=abs(fract(va+wob)-.5)*2.; float vw=r*P.z*3.14159/vn;
+    float v1=smoothstep(1.35,.15,(1.-f)*vw*.5)*smoothstep(1.02,.55,r);
+    float fork=smoothstep(.42,1.,r)*.42; float f2=abs(abs(fract(va+wob)-.5)*2.-(1.-fork)); float v2=smoothstep(1.,.1,f2*vw*.5)*smoothstep(.45,.62,r)*smoothstep(1.,.86,r);
+    float cell=abs(n(q*.55+P.xy*3.)-.5); float v3=smoothstep(.05,.0,cell)*.35;
+    g=mix(g,g2*1.28+vec3(.05,.06,.02),v1*.55+v2*.36+v3*.20);
+    g*=1.-.16*smoothstep(3.6,1.2,(1.-f)*vw*.5)*(1.-v1)*smoothstep(1.,.5,r);
+    // Sun from the top left; the leaf dips to the middle
+    vec2 dir=normalize(q+1e-4);vec2 sun=rot(normalize(vec2(-.62,-.78)),P.w);float lean=dot(dir,sun)*r;g*=1.+.17*lean;
+    float sheen=smoothstep(.55,.95,fbm(rot(uv,.6)*vec2(.008,.03)+P.x))*smoothstep(1.,.2,r);g+=vec3(.55,.66,.44)*sheen*.16;
+    // The rim: a pale lip on the lit side, red-brown where it turns under
+    float rim=smoothstep(-3.2,-.6,d);g=mix(g,mix(vec3(.30,.34,.10),vec3(.80,.90,.52),smoothstep(-.4,.7,dot(dir,sun))),rim*.62);
+    float mid_=smoothstep(3.4,1.4,length(q));g=mix(g,vec3(.78,.86,.50),mid_*.8);
+    // Water left standing on it
+    for(int k=0;k<4;k++){float kk=float(k);vec2 dp=vec2(cos(kk*2.1+P.x),sin(kk*2.7+P.y))*P.z*(.30+.13*kk);float R=P.z*(.022+.016*h(P.xy+kk));if(abs(atan(dp.y,dp.x))<.4)continue;vec2 e=q-dp;float dd=length(e)-R;
+      g*=1.-.30*smoothstep(R*.8,-.2,length(e+sun*R*.45)-R)*step(0.,dd);float in_=smoothstep(px,-px,dd);vec3 w=g*1.18+vec3(.05)+vec3(.35)*smoothstep(-.2,1.,dot(e/R,-sun))*.5;w+=vec3(1.)*smoothstep(R*.34,R*.16,length(e-sun*R*.42));g=mix(g,w,in_);}
+    g*=.80+.30*exp(-dot(mid,mid)*.55);col=mix(col,g,smoothstep(px,-px,d));
+  }
+  // Flowers: rings of pointed petals round a gold heart
+  for(int i=0;i<${M};i++){vec4 B=blooms[i];vec2 p=uv-B.xy;float sR=length(p-vec2(4.,7.));col*=1.-.42*smoothstep(B.z*1.05,B.z*.5,sR);
+    for(int L=0;L<4;L++){float l=float(L),cnt=8.-l,R=B.z*(1.-.20*l),off=B.w+l*.41;
+      for(int pass=0;pass<1;pass++){float a=atan(p.y,p.x)-off;float sec=6.28318/cnt;float id=floor(a/sec+.5*float(pass));float aa=(id+.5-.5*float(pass))*sec+off;vec2 q=rot(p,aa);float x=q.x/R;
+        float wdt=R*.235*pow(max(sin(3.14159*clamp(pow(clamp(x,0.,1.),.78),0.,1.)),0.),.72);float d=max(abs(q.y)-wdt,q.x-R);float m=smoothstep(px*1.2,-px*1.2,d)*step(0.,x);
+        float edge=smoothstep(-B.z*.07,0.,abs(q.y)-wdt);vec3 pc=mix(vec3(.985,.900,.905),vec3(.925,.560,.670),smoothstep(.20,1.05,x));pc=mix(pc,vec3(1.,.93,.94),l*.16);pc*=1.-.13*edge-.09*float(1-pass);
+        pc*=.94+.06*sin(q.y/R*60.);pc*=.86+.14*smoothstep(.12,.55,x)+.05*dot(normalize(p+1e-3),vec2(-.6,-.78));
+        float around=smoothstep(B.z*.09,0.,d)*step(0.,d)*step(0.,x)*step(x,1.1);col=mix(col,col*.80,around*.6);col=mix(col,pc,m);}}
+    float rr=length(p);float ang=atan(p.y,p.x);float st=B.z*(.235+.03*sin(ang*17.));col=mix(col,mix(vec3(.98,.80,.26),vec3(.86,.50,.10),smoothstep(.05,.24,rr/B.z)*(.5+.5*sin(ang*17.+rr))),smoothstep(px,-px,rr-st));col=mix(col,vec3(1.,.90,.48),smoothstep(px,-px,rr-B.z*.085));}
+  // The edges fall away a little; a trace of grain keeps the gradients from banding
+  vec2 vg=(uv-vec2(500.,hh*.45))/vec2(760.,hh*.95);col*=1.-.34*smoothstep(.35,1.1,dot(vg,vg));
+  col=pow(col,vec3(.93));col+=(h(gl_FragCoord.xy)-.5)*.012; o=vec4(col,1.);
+}`;
+const make = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
+const p = gl.createProgram(); gl.attachShader(p, make(gl.VERTEX_SHADER, '#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0,1);}')); gl.attachShader(p, make(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(p); gl.useProgram(p);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const u = n => gl.getUniformLocation(p, n); gl.uniform2f(u('S'), W, H); gl.uniform4fv(u('pads'), PADS.flatMap(a => a.slice(0, 4))); gl.uniform1fv(u('tint'), PADS.map(a => a[4])); gl.uniform4fv(u('blooms'), BLOOMS.flat());
+// In strips, so a slow graphics chip isn't stopped halfway.
+gl.enable(gl.SCISSOR_TEST); gl.viewport(0, 0, W, H); let y = 0;
+(function strip() { gl.scissor(0, y, W, 100); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish(); y += 100; y < H ? setTimeout(strip) : document.title = 'done'; })();
+</script>

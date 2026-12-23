@@ -1,0 +1,97 @@
+# Pushing to the main branch puts the website online. If the version in Cargo.toml is new, it
+# is first built, tested and released, and installed copies of Frog offer it as an update.
+name: Release
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node tools/release.mjs --check
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # If GitHub can't be asked, this stops here rather than release the same version twice.
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          if grep -qxF "v$version" <<< "$released"; then new=false; else new=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "Frog $version, new: $new" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      - name: Test
+        run: cargo test --locked --profile fast
+      # The build learns from GITHUB_REPOSITORY where to look for updates.
+      - name: Build
+        run: cargo build --locked --release
+      - name: Gather
+        run: node tools/release.mjs
+      # The release stays a draft until every file is up, so no copy of Frog sees half of one.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          # A draft is left over from an upload that broke off.
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then gh release delete "v$VERSION" --yes; fi
+          gh release create "v$VERSION" dist/FrogSetup.exe dist/update.json --latest --target "$GITHUB_SHA" --title "$(cat dist/title.txt)" --notes-file dist/notes.md
+
+  website:
+    needs: [check, release]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.release.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: setup
+        uses: actions/configure-pages@v6
+      - name: Put the released installer on the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          URL: ${{ steps.setup.outputs.base_url }}
+        run: |
+          gh release download "v$VERSION" --pattern FrogSetup.exe --dir released
+          node tools/site.mjs --exe=released/FrogSetup.exe --url="$URL"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: pages
+        uses: actions/deploy-pages@v5

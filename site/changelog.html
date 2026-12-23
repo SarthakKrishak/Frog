@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What's new in Frog</title><meta name="description" content="Changes in each version of the Frog browser.">
+<meta property="og:title" content="What's new in Frog"><meta property="og:description" content="Changes in each version of the Frog browser."><meta property="og:image" content="img/share.jpg">
+<!--part:head-->
+<meta name="theme-color" content="#124a2b">
+<link rel="icon" href="img/logo.svg"><link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<!--/part-->
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<!--part:nav-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-frog" viewBox="60 76 412 344"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M200 300 160 334 136 386 92 400" stroke-width="36"/><path d="M318 290 366 326 408 320" stroke-width="30"/></g><path fill="currentColor" fill-rule="evenodd" d="M142 316C142 234 208 166 296 148 297 108 328 88 360 96 389 103 404 128 401 153 436 163 457 186 453 207 445 254 372 302 286 324 230 339 142 354 142 316ZM354 124a17 17 0 1 0 0 34 17 17 0 0 0 0-34Z"/></symbol>
+  <symbol id="i-win" viewBox="0 0 16 16"><path fill="currentColor" d="M1 1h6.600v6.600H1zM8.400 1H15v6.600H8.400zM1 8.400h6.600V15H1zM8.400 8.400H15V15H8.400z"/></symbol>
+  <symbol id="i-git" viewBox="0 0 16 16"><path fill="currentColor" d="M8 .2a8 8 0 0 0-2.530 15.590c.4.070.550-.170.550-.380l-.010-1.490c-2.230.480-2.700-1.070-2.700-1.070-.360-.930-.890-1.180-.890-1.180-.730-.5.050-.480.050-.480.8.050 1.230.820 1.230.820.720 1.230 1.880.870 2.340.670.070-.520.280-.870.510-1.070-1.780-.2-3.640-.890-3.640-3.950 0-.870.310-1.590.820-2.150-.080-.2-.360-1.020.080-2.120 0 0 .670-.210 2.200.820a7.600 7.600 0 0 1 4 0c1.530-1.040 2.200-.820 2.200-.820.440 1.100.160 1.920.080 2.120.510.560.820 1.270.820 2.150 0 3.070-1.870 3.750-3.650 3.950.290.250.540.730.540 1.480l-.010 2.200c0 .210.150.460.550.380A8 8 0 0 0 8 .2Z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" d="M8 2.500v8M4.500 7.300 8 10.800l3.500-3.500M3 13.500h10"/></symbol>
+  <symbol id="i-go" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" d="M3 8h9.500M8.500 4l4 4-4 4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m3.500 8.500 3 3 6-7"/></symbol>
+</defs></svg>
+<header class="bar"><div class="wide">
+  <a class="brand" href="index.html" aria-label="Frog home"><svg width="29" height="24" aria-hidden="true"><use href="#i-frog"/></svg><span>Frog</span></a>
+  <nav aria-label="Main"><a href="index.html#sleep">How it works</a><a href="index.html#features">Features</a><a href="index.html#privacy">Privacy</a><a href="changelog.html">What's new</a></nav>
+  <div class="end"><a class="icon" href="https://github.com/SarthakKrishak/Frog" aria-label="Frog on GitHub" title="Frog on GitHub"><svg width="19" height="19" aria-hidden="true"><use href="#i-git"/></svg></a>
+    <a class="btn small" data-get href="download.html"><svg width="13" height="13" aria-hidden="true"><use href="#i-win"/></svg>Download</a>
+    <button class="icon burger" type="button" popovertarget="menu" aria-label="Menu"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" d="M3 7h14M3 13h14"/></svg></button></div>
+</div></header>
+<nav id="menu" popover aria-label="Menu"><a href="index.html#sleep">How it works</a><a href="index.html#features">Features</a><a href="index.html#privacy">Privacy</a><a href="changelog.html">What's new</a><a href="https://github.com/SarthakKrishak/Frog">GitHub</a></nav>
+<!--/part-->
+<main id="main">
+<div class="band"><h1>What's new</h1><p>Every version of Frog, and what changed in it.</p></div>
+<div class="plain log">
+<article id="v0.1.0">
+<time datetime="2026-12-23"><b>Version 0.1.0</b>December 23, 2026</time>
+<h2>The first hop</h2>
+<p class="intro">The first version of Frog: a Chromium browser that keeps quiet, and shows you when a page doesn't.</p>
+<ul class="news">
+<li><b>See what every tab is using</b><p>The Usage button lists CPU and memory for each page, for extensions and for Frog itself, and turns amber when something takes too much.</p></li>
+<li><b>Tabs that sleep</b><p>Frog freezes tabs soon after you leave them and frees their memory later, unless they're playing sound, downloading or holding something you typed.</p></li>
+<li><b>Video your graphics chip can play</b><p>Frog asks YouTube for a format your PC can decode in hardware, so the CPU doesn't have to.</p></li>
+<li><b>Ads and trackers blocked</b><p>Brave's open-source blocking engine is on from the first page, with a switch for each site.</p></li>
+<li><b>Updates that come to you</b><p>A small note appears when there's a new version. One click, and your tabs come back.</p></li>
+<li><b>Tabs down the side or along the top</b><p>With favourites, named and coloured groups, and previews when you hover.</p></li>
+<li><b>Splits and peek</b><p>Up to four pages in one tab. Shift+click a link to look at it without leaving the page.</p></li>
+<li><b>Extensions from the Chrome Web Store</b><p>Open one there and press Add to Frog.</p></li>
+<li><b>Profiles</b><p>Each has its own tabs, logins, extensions and colour.</p></li>
+<li><b>Notes, history and your own shortcuts</b><p>All kept on your PC. Frog tells you when two shortcuts clash.</p></li>
+<li><b>Bring your things</b><p>Bookmarks and history come over from Chrome, Edge and Brave.</p></li>
+</ul>
+<h3>Not there yet</h3>
+<ul class="news">
+<li><b>A signed installer</b><p>Coming soon. Windows may show a warning until then.</p></li>
+<li><b>Sync</b><p>Between computers.</p></li>
+<li><b>Screen reader support</b><p>For the tabs and toolbar. Web pages already work.</p></li>
+</ul>
+</article>
+</div>
+</main>
+<!--part:foot-->
+<footer class="foot"><div class="wide">
+  <div class="about"><a class="brand" href="index.html" aria-label="Frog home"><svg width="29" height="24" aria-hidden="true"><use href="#i-frog"/></svg><span>Frog</span></a><p>A quiet Chromium browser for Windows 10 and 11.</p><p id="self"></p></div>
+  <div><h2>Product</h2><a href="download.html">Download</a><a href="index.html#features">Features</a><a href="changelog.html">What's new</a></div>
+  <div><h2>Trust</h2><a href="index.html#privacy">What Frog sends</a><a href="index.html#measured">How we measured</a><a href="download.html#unsigned">Windows warnings</a></div>
+  <div><h2>More</h2><a href="https://github.com/SarthakKrishak/Frog">GitHub</a><a href="https://github.com/SarthakKrishak/Frog/issues">Report a problem</a><a href="download.html#questions">Questions</a></div>
+  <p class="legal">Frog isn't affiliated with Google, Microsoft or Brave. The interfaces on this site show made-up pages.</p>
+</div></footer>
+<!--/part-->
+<!--part:notice-->
+<dialog id="get" aria-labelledby="get-title">
+  <form method="dialog"><button class="x" aria-label="Close"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" d="M5 5l10 10M15 5 5 15"/></svg></button></form>
+  <img src="img/logo.svg" alt="" width="52" height="52">
+  <h2 id="get-title">One thing before you download</h2>
+  <p id="get-text">Frog isn't code-signed yet, so Windows doesn't recognise who made it. You may see a warning, or it may be held back. You can go ahead as shown here. Signing is coming soon.</p>
+<ol class="warn">
+  <li><div class="shot browser" aria-hidden="true"><div><span>Downloads</span></div><p><i class="file"></i><span><b>FrogSetup.exe</b><small>isn't commonly downloaded</small></span><em>Keep</em></p></div><p><b>Your browser may ask.</b> Choose <strong>Keep</strong>. In Edge it's behind the three dots.</p></li>
+  <li><div class="shot windows" aria-hidden="true"><b>Windows protected your PC</b><small>SmartScreen stopped an unrecognised app from starting. <u>More info</u></small><em>Run anyway</em></div><p><b>Windows may step in.</b> Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p></li>
+</ol>
+  <p class="aside">On a work PC, or with Smart App Control on, Windows may not offer that choice. If so, please wait for the signed version.</p>
+  <div class="go"><a class="btn" id="get-go" href="FrogSetup.exe" download><svg width="15" height="15" aria-hidden="true"><use href="#i-down"/></svg><span>Download anyway</span></a><form method="dialog"><button class="btn plainly">Not now</button></form><small>Version 0.1.0, 8.6 MB</small></div>
+  <details><summary>Check that the file is ours</summary><p>Its SHA-256 should be <code>a716cd74527df77a671c8fe26372a75827769ce236a3295124e9e0fe0167dd8c</code>. In PowerShell: <code>Get-FileHash FrogSetup.exe</code></p></details>
+</dialog>
+<!--/part-->
+<script src="site.js"></script>
+</body>
+</html>

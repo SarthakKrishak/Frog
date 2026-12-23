@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frog: lots of tabs, hardly a ripple</title>
+<meta name="description" content="Frog is a Chromium browser for Windows that puts idle tabs to sleep, blocks ads before they load and shows you what every page costs your PC. Try it on this page.">
+<meta property="og:title" content="Frog: lots of tabs, hardly a ripple">
+<meta property="og:description" content="A Chromium browser for Windows that puts idle tabs to sleep, blocks ads before they load and shows you what every page costs your PC.">
+<meta property="og:image" content="img/share.jpg"><meta name="twitter:card" content="summary_large_image">
+<!--part:head-->
+<meta name="theme-color" content="#124a2b">
+<link rel="icon" href="img/logo.svg"><link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<!--/part-->
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<!--part:nav-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-frog" viewBox="60 76 412 344"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M200 300 160 334 136 386 92 400" stroke-width="36"/><path d="M318 290 366 326 408 320" stroke-width="30"/></g><path fill="currentColor" fill-rule="evenodd" d="M142 316C142 234 208 166 296 148 297 108 328 88 360 96 389 103 404 128 401 153 436 163 457 186 453 207 445 254 372 302 286 324 230 339 142 354 142 316ZM354 124a17 17 0 1 0 0 34 17 17 0 0 0 0-34Z"/></symbol>
+  <symbol id="i-win" viewBox="0 0 16 16"><path fill="currentColor" d="M1 1h6.600v6.600H1zM8.400 1H15v6.600H8.400zM1 8.400h6.600V15H1zM8.400 8.400H15V15H8.400z"/></symbol>
+  <symbol id="i-git" viewBox="0 0 16 16"><path fill="currentColor" d="M8 .2a8 8 0 0 0-2.530 15.590c.4.070.550-.170.550-.380l-.010-1.490c-2.230.480-2.700-1.070-2.700-1.070-.360-.930-.890-1.180-.890-1.180-.730-.5.050-.480.050-.480.8.050 1.230.820 1.230.820.720 1.230 1.880.870 2.340.670.070-.520.280-.870.510-1.070-1.780-.2-3.640-.890-3.640-3.950 0-.870.310-1.590.820-2.150-.080-.2-.360-1.020.080-2.120 0 0 .670-.210 2.200.820a7.600 7.600 0 0 1 4 0c1.530-1.040 2.200-.820 2.200-.820.440 1.100.160 1.920.080 2.120.510.560.820 1.270.820 2.150 0 3.070-1.870 3.750-3.650 3.950.290.250.540.730.540 1.480l-.010 2.200c0 .210.150.460.550.380A8 8 0 0 0 8 .2Z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" d="M8 2.500v8M4.500 7.300 8 10.800l3.500-3.500M3 13.500h10"/></symbol>
+  <symbol id="i-go" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" d="M3 8h9.500M8.500 4l4 4-4 4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m3.500 8.500 3 3 6-7"/></symbol>
+</defs></svg>
+<header class="bar"><div class="wide">
+  <a class="brand" href="index.html" aria-label="Frog home"><svg width="29" height="24" aria-hidden="true"><use href="#i-frog"/></svg><span>Frog</span></a>
+  <nav aria-label="Main"><a href="index.html#sleep">How it works</a><a href="index.html#features">Features</a><a href="index.html#privacy">Privacy</a><a href="changelog.html">What's new</a></nav>
+  <div class="end"><a class="icon" href="https://github.com/SarthakKrishak/Frog" aria-label="Frog on GitHub" title="Frog on GitHub"><svg width="19" height="19" aria-hidden="true"><use href="#i-git"/></svg></a>
+    <a class="btn small" data-get href="download.html"><svg width="13" height="13" aria-hidden="true"><use href="#i-win"/></svg>Download</a>
+    <button class="icon burger" type="button" popovertarget="menu" aria-label="Menu"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" d="M3 7h14M3 13h14"/></svg></button></div>
+</div></header>
+<nav id="menu" popover aria-label="Menu"><a href="index.html#sleep">How it works</a><a href="index.html#features">Features</a><a href="index.html#privacy">Privacy</a><a href="changelog.html">What's new</a><a href="https://github.com/SarthakKrishak/Frog">GitHub</a></nav>
+<!--/part-->
+
+<main id="main">
+<section class="hero" aria-labelledby="hero">
+  <canvas id="water" aria-hidden="true"></canvas>
+  <div class="wide say" id="top">
+    <h1 id="hero">Lots of tabs.<br>Hardly a ripple.</h1>
+    <p>Frog is a browser for Windows that puts idle tabs to sleep, blocks ads before they load, and shows you what every page costs your PC.</p>
+    <div class="acts"><a class="btn big light" data-get href="download.html"><svg width="15" height="15" aria-hidden="true"><use href="#i-win"/></svg>Download for Windows</a><a class="btn big glass" href="#demo">Try it on this page</a></div>
+    <small>Free, for Windows 10 and 11</small>
+  </div>
+  <div class="wide" id="demo"><noscript><img src="img/hero.png" alt="The Frog browser, with tabs in coloured groups down the side and an article open" width="1480" height="890"></noscript></div>
+</section>
+<p class="wide model">You're looking at a working model with made-up pages and figures. In the real one, the numbers come from Windows.</p>
+
+<ul class="wide facts4">
+  <li><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M10 2.500a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15M10 6.800a3.200 3.200 0 1 0 0 6.400 3.200 3.200 0 0 0 0-6.400M10 6.800h7M7.200 11.600 3.700 6M12.800 11.600 9.400 17.400"/></svg><b>Chromium inside</b><span>Sites and Chrome extensions work as you'd expect.</span></li>
+  <li><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M10 2.500 16 5v5c0 3.800-2.600 6.400-6 7.500C6.600 16.400 4 13.800 4 10V5zM7.400 9.900l1.900 1.900 3.500-3.900"/></svg><b>Brave's ad blocker</b><span>The same open-source engine, on from the first page.</span></li>
+  <li><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M3 4.500h14v11H3zM3 7.800h14M6 11h4M6 13h2.500"/></svg><b>A native window</b><span>Toolbar and tabs are Windows code, not a web page.</span></li>
+  <li><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M10 3a3.200 3.200 0 1 0 0 6.400A3.200 3.200 0 0 0 10 3M3.800 17c.4-3.200 2.800-5 6.200-5s5.800 1.800 6.200 5M3 3l14 14"/></svg><b>No account</b><span>Nothing to sign up for, and no analytics.</span></li>
+</ul>
+
+<section class="block" id="sleep" aria-labelledby="sleep-h"><div class="wide">
+  <div class="head"><h2 id="sleep-h">Leave a tab, and it settles</h2><p>Most open tabs aren't being read. Frog stops them from working, then gives their memory back. Drag the time along to watch it happen.</p></div>
+  <div class="deep">
+    <div class="read"><div><span>Processor, all 12 tabs</span><b id="r-cpu"></b></div><div><span>Memory, all 12 tabs</span><b id="r-mem"></b></div><p id="time-say" aria-live="polite"></p></div>
+    <div class="scrub"><svg id="curve" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg><div class="marks" aria-hidden="true"><i style="left:20%"><b>30 seconds</b>Frozen</i><i style="left:85.4%"><b>30 minutes</b>Memory freed</i></div><div class="names" aria-hidden="true"><span>Memory</span><span>Processor</span></div><div class="head-line" id="playhead" aria-hidden="true"></div>
+      <input type="range" id="time" min="0" max="100" step=".1" value="0" aria-label="Time since you left these tabs"></div>
+    <ul id="tabs"></ul>
+    <p class="fine">An example. Tabs playing sound or downloading stay awake, and tabs with something you typed keep their memory.</p>
+  </div>
+</div></section>
+
+<section class="block" id="shield" aria-labelledby="lens-h"><div class="wide lens">
+  <div class="text"><h2 id="lens-h">See the page under the ads</h2><p>Frog uses Brave's open-source blocking engine. Ads and trackers are stopped before they download, so your PC never runs them.</p>
+    <button type="button" class="switch" role="switch" aria-checked="false" id="lens-all"><i></i>Shield for the whole page</button></div>
+  <div class="framed"><div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>dailymarsh.example</span></div>
+  <div class="glassy" id="glass" tabindex="0" role="group" aria-label="A news page full of ads. Use the arrow keys to move the clear patch.">
+    <div class="sheet" id="sheet-ads" aria-hidden="true"></div><div class="sheet clear" id="sheet-clear" aria-hidden="true"></div>
+    <div class="rim" aria-hidden="true"><span>Frog's view</span></div>
+  </div></div>
+</div></section>
+
+<section class="block" id="features" aria-labelledby="features-h"><div class="wide">
+  <div class="head"><h2 id="features-h">Everything you'd expect, and room to think</h2></div>
+  <div class="bento">
+  <article class="feat w4"><div class="scene"><div class="win three"><div class="pg"><b><i class="fav" style="background:#d9803a"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2 13 4-7 3 4 2-2 3 5z"/></svg></i>Three days by the lakes</b><svg class="hills" viewBox="0 0 300 130" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="#a9cff0" d="M0 0h300v130H0z"/><circle cx="222" cy="36" r="17" fill="#fff8dc"/><path fill="#7ba4cd" d="M0 84 48 44l38 26 50-44 60 52 44-30 60 40v60H0z"/><path fill="#3c5f86" d="M0 100 66 68l60 28 62-32 68 30 44-14v52H0z"/><path fill="#6fa9c9" d="M0 112h300v18H0z"/></svg><div><h4>Three days by the lakes</h4><p>Late train on Friday, then supper at the boathouse.</p></div></div><div class="pg"><b><i class="fav" style="background:#4a6fd0"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h4v5l5 2v3H4z"/></svg></i>Walking boots, compared</b><div><h4>Walking boots, compared</h4><dl><dt>Heron Mid</dt><dd>980 g</dd><dt>Marsh Lite</dt><dd>760 g</dd><dt>Bogtrotter</dt><dd>1,240 g</dd></dl></div></div><div class="pg"><b><i class="fav" style="background:#2f8f5b"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12C3 6 6 3 13 3c0 6-3 9-10 9z"/></svg></i>Dawn at the reed beds</b><svg class="hills" viewBox="0 0 300 130" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="#f3cb92" d="M0 0h300v130H0z"/><circle cx="222" cy="36" r="17" fill="#fff8dc"/><path fill="#8fa88a" d="M0 84 48 44l38 26 50-44 60 52 44-30 60 40v60H0z"/><path fill="#2d6a5a" d="M0 100 66 68l60 28 62-32 68 30 44-14v52H0z"/><path fill="#8cc6c0" d="M0 112h300v18H0z"/></svg><div><h4>Dawn at the reed beds</h4><p>The chorus starts before the light does.</p></div></div></div></div><h3>Splits and peeks</h3><p>Put up to four pages in one tab and drag the edges until they fit. Shift+click a link to look at it without leaving.</p></article>
+  <article class="feat w2"><div class="scene"><div class="keys"><kbd>Ctrl</kbd><kbd>L</kbd></div><div class="box"><p><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M9 3.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM13 13l4 4"/></svg><span>reed</span></p><ul><li class="on"><i class="fav" style="background:#2f8f5b"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12C3 6 6 3 13 3c0 6-3 9-10 9z"/></svg></i>Dawn at the reed beds<small>Tab</small></li><li><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M6 3h8v14l-4-3-4 3z"/></svg>Reed Warbler Trust<small>Bookmark</small></li><li><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M9 3.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM13 13l4 4"/></svg>reed<small>Search</small></li></ul></div></div><h3>One box for everything</h3><p>Open tabs, bookmarks, history and commands, or the web.</p></article>
+  <article class="feat w2"><div class="scene"><div class="seg" role="group" aria-label="Where the tabs are"><button type="button" aria-pressed="true" data-side="left">Side</button><button type="button" aria-pressed="false" data-side="top">Top</button></div><div class="win place" id="place"><div class="strip"><span class=""><i class="fav" style="background:#d2495f"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v8H3z"/></svg></i><b>Inbox</b></span><em style="--g:#d9503c">Lake weekend</em><span class="on"><i class="fav" style="background:#d9803a"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2 13 4-7 3 4 2-2 3 5z"/></svg></i><b>Three days</b></span><span class=""><i class="fav" style="background:#4a6fd0"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h4v5l5 2v3H4z"/></svg></i><b>Boots</b></span><span class=""><i class="fav" style="background:#2f8f5b"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12C3 6 6 3 13 3c0 6-3 9-10 9z"/></svg></i><b>Reed beds</b></span></div><div class="leafy"><svg class="hills" viewBox="0 0 300 130" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="#a9cff0" d="M0 0h300v130H0z"/><circle cx="222" cy="36" r="17" fill="#fff8dc"/><path fill="#7ba4cd" d="M0 84 48 44l38 26 50-44 60 52 44-30 60 40v60H0z"/><path fill="#3c5f86" d="M0 100 66 68l60 28 62-32 68 30 44-14v52H0z"/><path fill="#6fa9c9" d="M0 112h300v18H0z"/></svg></div></div></div><h3>Tabs where you want them</h3><p>Down the side or along the top, in groups you can name and fold.</p></article>
+  <article class="feat w2"><div class="scene"><div class="win who2" id="who2"><p><img src="img/logo.svg" alt="" width="26" height="26"><b>Home</b></p><div><span class="on"><i class="fav" style="background:#d2495f"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v8H3z"/></svg></i><b>Inbox</b></span><span class=""><i class="fav" style="background:#d9803a"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2 13 4-7 3 4 2-2 3 5z"/></svg></i><b>Three days by the lakes</b></span><span class=""><i class="fav" style="background:#1f8f98"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v3H8v6a2 2 0 1 1-2-2z"/></svg></i><b>Rain on leaves</b></span></div></div><div class="swatches" id="swatches" role="group" aria-label="Try a profile"><button type="button" aria-pressed="true" data-name="Home" style="--a:#d5e8a9;--b:#f1f0d6;--c:#2b7a3a">Home</button><button type="button" aria-pressed="false" data-name="Work" style="--a:#c9ddf2;--b:#e8ebf7;--c:#2463cc">Work</button><button type="button" aria-pressed="false" data-name="Band" style="--a:#f7cdbb;--b:#fbe8dc;--c:#b2452a">Band</button><button type="button" aria-pressed="false" data-name="Study" style="--a:#dacfee;--b:#f3e0e8;--c:#7445c4">Study</button></div></div><h3>A profile for each life</h3><p>Work and home keep their own tabs, logins, extensions and colour.</p></article>
+  <article class="feat w2"><div class="scene"><ul class="exts"><li><i class="fav" style="background:#3d7fce"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h12v4H2z"/></svg></i><span><b>Reading ruler</b><small>Reads pages you open</small></span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Reading ruler"><i></i></button></li><li><i class="fav" style="background:#d6478f"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 1 0 0 12c1 0 1-1 .6-1.700-.6-1 .2-1.800 1.200-1.800H12a2.500 2.500 0 0 0 2-2.500C14 4.600 11.300 2 8 2z"/></svg></i><span><b>Pond palette</b><small>Only when you click it</small></span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Pond palette"><i></i></button></li><li><i class="fav" style="background:#7b5a3c"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v2H3zM3 7.500h10v2H3zM3 11h6v2H3z"/></svg></i><span><b>Word counter</b><small>Only when you click it</small></span><button type="button" class="switch" role="switch" aria-checked="false" aria-label="Word counter"><i></i></button></li></ul></div><h3>Your Chrome extensions</h3><p>Open the Chrome Web Store and press Add to Frog. You see what each can access first.</p></article>
+  </div>
+</div></section>
+
+<section class="block" id="measured" aria-labelledby="measured-h"><div class="wide">
+  <div class="panel two">
+  <div class="text"><h2 id="measured-h">A third of the CPU for the same YouTube tabs</h2>
+    <p>YouTube often sends video that a PC's graphics chip can't decode, so the processor does it instead. Frog asks for a format the chip can handle.</p>
+    <p><b>When you won't see a difference.</b> If your graphics chip decodes AV1, or you watch at 480p, the three use about the same.</p></div>
+  <figure><figcaption>Share of the whole CPU<span>Four YouTube tabs, one playing at 1080p60. Less is better.</span></figcaption>
+    <dl class="bars"><div class="us"><dt><svg width="20" height="20" aria-hidden="true"><use href="#i-frog"/></svg>Frog</dt><dd><i style="--w:.328"></i><b>4.3%</b></dd></div><div><dt>Chrome</dt><dd><i style="--w:.908"></i><b>11.9%</b></dd></div><div><dt>Brave</dt><dd><i style="--w:1"></i><b>13.1%</b></dd></div></dl>
+    <p class="fine">Middle of three runs each on 23 December 2026, on a four-thread Ryzen PC with a GTX 1650. That chip can't decode AV1, which is what YouTube sent the others.</p></figure></div>
+</div></section>
+
+<section class="block" id="privacy" aria-labelledby="privacy-h"><div class="wide ledger">
+  <div class="text"><h2 id="privacy-h">What Frog sends, and to whom</h2><p>There's no Frog account, no analytics and no Frog server. This is the whole list.</p></div>
+  <dl class="panel">
+    <div><dt><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M10 2.500a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15M2.500 10h15M10 2.500c2.500 2 3.500 4.600 3.500 7.500s-1 5.500-3.500 7.500M10 2.500C7.500 4.500 6.500 7.100 6.500 10s1 5.500 3.500 7.500"/></svg>The sites you open</dt><dd>What any browser sends them, minus the ads and trackers it blocks.</dd></div>
+    <div><dt><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M9 3.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM13 13l4 4"/></svg>Your search engine</dt><dd>What you type, once you press Enter. Suggestions come from your own tabs, history and bookmarks.</dd></div>
+    <div><dt><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M10 2.500 16 5v5c0 3.800-2.600 6.400-6 7.500C6.600 16.400 4 13.800 4 10V5z"/></svg>EasyList and Brave's lists</dt><dd>A request for the latest block lists.</dd></div>
+    <div><dt><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M10 3v9M6.500 8.700 10 12.200l3.500-3.500M3.500 16.500h13"/></svg>GitHub</dt><dd>A question every few hours: is there a newer Frog? You can turn it off.</dd></div>
+    <div><dt><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M8 3.500a1.800 1.800 0 0 1 3.600 0V5H15v3.500h1a1.800 1.800 0 0 1 0 3.600h-1V16H5V5h3z"/></svg>Google</dt><dd>Only when you add an extension from the Chrome Web Store.</dd></div>
+    <div><dt><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" d="M3 3.500h6.200v6.200H3zM10.800 3.500H17v6.200h-6.200zM3 11.300h6.200v6.200H3zM10.800 11.300H17v6.200h-6.200z"/></svg>Microsoft</dt><dd>Pages run in WebView2, the Chromium engine built into Windows. Microsoft updates it, under its own privacy terms.</dd></div>
+  </dl>
+</div></section>
+
+<section class="block" id="updates" aria-labelledby="updates-h"><div class="wide"><div class="pondy">
+  <div class="text"><h2 id="updates-h">New versions hop in</h2><p>When there's a new Frog, a small note appears in the corner. Say yes and it's replaced in a moment, with your tabs where you left them.</p></div>
+  <div class="toast" id="toast" data-step="offer"><img src="img/logo.svg" alt="" width="40" height="40"><div aria-live="polite"><b></b><p></p><span class="run"><i></i></span><div class="tb"><button type="button" class="btn tiny yes"></button><button type="button" class="btn tiny plainly no">Later</button></div></div></div>
+</div></div></section>
+
+<section class="block ask" aria-labelledby="ask-h"><div class="wide">
+  <h2 id="ask-h">Before you ask</h2>
+  <div class="qs"><details><summary>Is it really Chromium?</summary><p>Yes. Pages run in WebView2, the same engine as Microsoft Edge, so sites and Chrome extensions work as they do there. Frog adds its own window, tabs and blocking around it.</p></details>
+  <details><summary>Why will Windows warn me?</summary><p>Frog isn't code-signed yet, so Windows doesn't recognise who made it. Signing is coming soon. Until then you can choose <strong>More info</strong> and <strong>Run anyway</strong>, and check the file against the SHA-256 on the <a href="download.html">download page</a>.</p></details>
+  <details><summary>Will sleeping tabs lose my work?</summary><p>Tabs playing sound or downloading stay awake. Tabs with something you typed and haven't sent keep their memory. You can also mark any tab "Keep Awake".</p></details>
+  <details><summary>Can I bring my bookmarks?</summary><p>Yes, with your history, from Chrome, Edge or Brave. Passwords stay where they are.</p></details></div>
+</div></section>
+
+<section class="last" aria-labelledby="last-h">
+  <h2 id="last-h">Come on in.<br>The water's calm.</h2><div class="acts"><a class="btn big light" data-get href="download.html"><svg width="15" height="15" aria-hidden="true"><use href="#i-win"/></svg>Download for Windows</a></div><small>Free, for Windows 10 and 11</small>
+</section>
+</main>
+<!--part:foot-->
+<footer class="foot"><div class="wide">
+  <div class="about"><a class="brand" href="index.html" aria-label="Frog home"><svg width="29" height="24" aria-hidden="true"><use href="#i-frog"/></svg><span>Frog</span></a><p>A quiet Chromium browser for Windows 10 and 11.</p><p id="self"></p></div>
+  <div><h2>Product</h2><a href="download.html">Download</a><a href="index.html#features">Features</a><a href="changelog.html">What's new</a></div>
+  <div><h2>Trust</h2><a href="index.html#privacy">What Frog sends</a><a href="index.html#measured">How we measured</a><a href="download.html#unsigned">Windows warnings</a></div>
+  <div><h2>More</h2><a href="https://github.com/SarthakKrishak/Frog">GitHub</a><a href="https://github.com/SarthakKrishak/Frog/issues">Report a problem</a><a href="download.html#questions">Questions</a></div>
+  <p class="legal">Frog isn't affiliated with Google, Microsoft or Brave. The interfaces on this site show made-up pages.</p>
+</div></footer>
+<!--/part-->
+<!--part:notice-->
+<dialog id="get" aria-labelledby="get-title">
+  <form method="dialog"><button class="x" aria-label="Close"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" d="M5 5l10 10M15 5 5 15"/></svg></button></form>
+  <img src="img/logo.svg" alt="" width="52" height="52">
+  <h2 id="get-title">One thing before you download</h2>
+  <p id="get-text">Frog isn't code-signed yet, so Windows doesn't recognise who made it. You may see a warning, or it may be held back. You can go ahead as shown here. Signing is coming soon.</p>
+<ol class="warn">
+  <li><div class="shot browser" aria-hidden="true"><div><span>Downloads</span></div><p><i class="file"></i><span><b>FrogSetup.exe</b><small>isn't commonly downloaded</small></span><em>Keep</em></p></div><p><b>Your browser may ask.</b> Choose <strong>Keep</strong>. In Edge it's behind the three dots.</p></li>
+  <li><div class="shot windows" aria-hidden="true"><b>Windows protected your PC</b><small>SmartScreen stopped an unrecognised app from starting. <u>More info</u></small><em>Run anyway</em></div><p><b>Windows may step in.</b> Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p></li>
+</ol>
+  <p class="aside">On a work PC, or with Smart App Control on, Windows may not offer that choice. If so, please wait for the signed version.</p>
+  <div class="go"><a class="btn" id="get-go" href="FrogSetup.exe" download><svg width="15" height="15" aria-hidden="true"><use href="#i-down"/></svg><span>Download anyway</span></a><form method="dialog"><button class="btn plainly">Not now</button></form><small>Version 0.1.0, 8.6 MB</small></div>
+  <details><summary>Check that the file is ours</summary><p>Its SHA-256 should be <code>a716cd74527df77a671c8fe26372a75827769ce236a3295124e9e0fe0167dd8c</code>. In PowerShell: <code>Get-FileHash FrogSetup.exe</code></p></details>
+</dialog>
+<!--/part-->
+<script src="site.js"></script><script src="demo.js"></script>
+</body>
+</html>
