@@ -21,11 +21,18 @@ export async function until(what, f, ms = 15000) {
 export const remove = dir => until('profile removed', async () => { rmSync(dir, { recursive: true, force: true }); return true; }, 15000)
   .catch(() => console.log(`left behind: ${dir}`));
 
-export const start = (dir, port, args = [], env = {}) => spawn(exe, [`--profile-dir=${dir}`, ...args], {
-  stdio: 'ignore',
+export const start = (dir, port, args = [], env = {}) => {
+  const app = spawn(exe, [`--profile-dir=${dir}`, ...args], {
+  stdio: ['ignore', 'ignore', 'pipe'],
   // Not localhost: EasyList turns element hiding off there.
   env: { ...process.env, ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --host-resolver-rules="MAP *.example 127.0.0.1"` },
 });
+  let said = '';
+  app.stderr.on('data', d => { said = (said + d).slice(-2000); });
+  // One that was killed by a test has a signal instead of a code.
+  app.on('exit', code => { if (code) console.log(`      Frog ended with ${code}: ${said}`); else if (code === 0) console.log('      (Frog closed)'); });
+  return app;
+};
 export const targets = async port => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter(t => t.type === 'page');
 export async function evaluate(port, path, expression) {
   const t = (await targets(port)).find(t => t.url.includes(path));

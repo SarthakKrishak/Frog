@@ -107,6 +107,29 @@ pub fn select_all(edit: HWND) {
     }
 }
 
+/// Ctrl+Backspace: deletes what's selected, or the word before the caret.
+pub fn delete_word(edit: HWND) {
+    let (mut from, mut to) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(edit, EM_GETSEL, Some(WPARAM(&mut from as *mut _ as usize)), Some(LPARAM(&mut to as *mut _ as isize)));
+        if from == to {
+            let text = units(edit);
+            from = word_start(&text[..(to as usize).min(text.len())]) as u32;
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(from as usize)), Some(LPARAM(to as isize)));
+        }
+        SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(w!("").0 as isize)));
+    }
+}
+
+/// Where the last word starts. Punctuation counts as a word of its own.
+fn word_start(text: &[u16]) -> usize {
+    let s = String::from_utf16_lossy(text);
+    let rest = s.trim_end();
+    let word = rest.trim_end_matches(char::is_alphanumeric);
+    let word = if word.len() == rest.len() { rest.trim_end_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace()) } else { word };
+    word.encode_utf16().count()
+}
+
 const SELECT_ALL: u32 = WM_APP + 1;
 
 /// Presses Shift and Home at the end of the text, which is the one way to have the control
@@ -297,6 +320,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn words_go_one_at_a_time() {
+        let start = |s: &str| super::word_start(&s.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(start("tree frogs"), 5);
+        assert_eq!(start("tree frogs  "), 5);
+        assert_eq!(start("https://"), 5);
+        assert_eq!(start("ü🐸x"), 3);
+        assert_eq!(start(""), 0);
+    }
+
     #[test]
     fn the_site_stands_out() {
         let site = |s: &str| {

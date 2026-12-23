@@ -221,6 +221,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             });
         }
+        WM_CLOSE => later(move || {
+            app::try_with(|a| {
+                if let Some(owner) = mine(a, hwnd).map(|p| p.owner) {
+                    a.close_peek(owner);
+                }
+            });
+        }),
         WM_SETFOCUS => later(move || {
             app::try_with(|a| {
                 if let Some(web) = mine(a, hwnd).and_then(|p| p.tab.web.as_ref()) {

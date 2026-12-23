@@ -111,7 +111,8 @@ A page you are looking at costs about what it costs in any Chromium browser, min
 | `src/update.rs` | Finding new versions, the update toast, and replacing a running Frog |
 | `src/shield.rs` | Blocking engine, list updates, element hiding |
 | `src/window.rs`, `src/popup.rs` | Main window; menus, command palette, shield panel |
-| `src/peek.rs`, `src/card.rs` | Peeked links and extension pop-ups; hover cards |
+| `src/peek.rs`, `src/card.rs` | Peeked links and extension pop-ups; hover cards and the names of buttons |
+| `src/access.rs` | What screen readers see of the tabs, toolbar and menus |
 | `src/gfx.rs`, `src/theme.rs` | Drawing and colours |
 | `src/store.rs` | Settings, session, history |
 | `src/pages.rs`, `assets/pages/` | Frog's own `frog://` pages |
@@ -125,11 +126,16 @@ with `dispatch::later` rather than borrow the state directly.
 tools/dev.sh             # build and unit tests (Git Bash)
 node tools/e2e.mjs       # browsing, blocking, sleeping, restoring; drives the real app
 node tools/e2e-features.mjs   # splits, usage, extensions, notes, import
+node tools/e2e-windows.mjs    # nothing gets lost: windows, typing, downloads, pop-ups, profiles
+node tools/e2e-extensions.mjs # extension updates, against a stand-in for the Web Store
 node tools/e2e-setup.mjs      # installs and removes Frog in a throwaway folder and registry key
 node tools/e2e-update.mjs     # updates a throwaway installed copy, with a damaged download on the way
 powershell -File tools/bench.ps1   # CPU and memory against Brave and Chrome, about 6 minutes
 node tools/bench-video.mjs --quality=hd1080   # the same with YouTube tabs, about 40 s a browser
 ```
+
+Put `powershell -NoProfile -File tools/aside.ps1` in front to run a suite on a desktop of its own, where its
+windows don't show and can't take the keyboard from you.
 
 ## Measured
 

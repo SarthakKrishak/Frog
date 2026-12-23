@@ -88,6 +88,7 @@ pub enum Cmd {
     DevTools,
     ZoomIn,
     ZoomOut,
+    ZoomReset,
     Extensions,
     ExtensionMenu,
     OpenExtension(usize),
@@ -105,6 +106,17 @@ pub enum Cmd {
     /// Opens a site on the new tab page.
     OpenSite(usize),
     RemoveSite(usize),
+    /// Closes a tab or window although something in it is lost: the user has been asked.
+    CloseTabNow(TabId),
+    CloseWindowNow,
+    /// What pop-ups this page tried to open.
+    PopupMenu,
+    OpenPopup(usize),
+    /// Lets this site open pop-ups by itself, or no longer.
+    AllowPopups,
+    ShowDownload(usize),
+    DownloadsFolder,
+    Nothing,
 }
 
 /// AI assistants to open with one click.
@@ -313,6 +325,8 @@ pub struct App {
     pub teach: teach::State,
     /// What became of the last import from another browser.
     pub import_note: String,
+    /// Files downloaded since Frog started, newest first, and whether they're complete.
+    pub downloads: Vec<(PathBuf, Option<bool>)>,
     system_dark: bool,
     env: Option<ICoreWebView2Environment>,
     env_starting: bool,
@@ -331,6 +345,7 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     /// What navigation handlers need from the settings, readable while the app is borrowed.
     static SHIELD_SCOPE: RefCell<(bool, BTreeSet<String>)> = const { RefCell::new((true, BTreeSet::new())) };
+    static POPUP_SITES: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Runs `f` on the app from a queued job.
@@ -365,6 +380,17 @@ pub fn shield_applies(host: &str) -> bool {
     })
 }
 
+/// Whether this site may open pop-ups nobody clicked for.
+pub fn popups_allowed(host: &str) -> bool {
+    POPUP_SITES.with_borrow(|s| s.contains(host.strip_prefix("www.").unwrap_or(host)))
+}
+
+/// Whether closing the page would lose something: text in a large field, or the page itself
+/// asks to be asked. Search boxes don't count, as they stay filled in on many sites.
+const LOSES_JS: &str = "(()=>{const typed=[...document.querySelectorAll('textarea')].some(e=>e.value!==e.defaultValue&&e.value.trim().length>9&&e.getAttribute('role')!=='combobox'&&!e.closest('[role=search]')&&e.checkVisibility());\
+if(typed)return true;if(!navigator.userActivation?.hasBeenActive)return false;\
+const e=document.createEvent('BeforeUnloadEvent');e.initEvent('beforeunload',false,true);dispatchEvent(e);return e.defaultPrevented||(typeof e.returnValue==='string'&&e.returnValue!=='')})()";
+
 const DIRTY_JS: &str = "[...document.querySelectorAll('input,textarea,[contenteditable=\"true\"]')].some(e=>e.isContentEditable?e.textContent.trim():/^(hidden|submit|button|checkbox|radio)$/.test(e.type)?0:e.value!==e.defaultValue)";
 
 /// Writes tabs and settings to disk, but not while a window is being dragged: it would stutter.
@@ -383,7 +409,12 @@ fn save_now() {
 impl App {
     pub fn new(dir: PathBuf) -> std::result::Result<Self, String> {
         let store = Store::open(&dir)?;
-        let settings = store.load_settings();
+        let mut settings = store.load_settings();
+        // Versions before 0.4.1 left the data of removed profiles behind. A settings file that
+        // couldn't be read has no version, and then nothing is known to be left over.
+        if !settings.version.is_empty() && settings.version != env!("CARGO_PKG_VERSION") {
+            settings.removed_profiles.extend(store.leftover_profiles(&settings));
+        }
         let gfx = Gfx::new().map_err(|e| e.message())?;
         // As large as the update notice shows it, so it stays smooth.
         let logo = gfx.decode(include_bytes!("../assets/logo-256.png"), 38 * unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } / 96).ok();
@@ -409,6 +440,7 @@ impl App {
             voice: voice::State::default(),
             teach: teach::State::default(),
             import_note: String::new(),
+            downloads: Vec::new(),
             system_dark: window::system_is_dark(),
             env: None,
             env_starting: false,
@@ -469,34 +501,52 @@ impl App {
         self.start_video();
         usage::watch(self);
         budget::watch(self);
-        let session = if (self.settings.restore || again) && !private { self.store.load_session() } else { Session::default() };
-        let mut windows: Vec<SavedWindow> = session.windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
         let mut url = url;
-        if let Some(last) = windows.last_mut() {
-            // Goes in as the active tab, so the one active last time isn't loaded for nothing.
-            if let Some(url) = url.take() {
-                last.active = last.tabs.len();
-                last.tabs.push(SavedTab { url, ..Default::default() });
-            }
-        }
-        for saved in windows {
-            self.new_window(false, Some(saved));
-        }
-        self.archive_old();
-        match (self.windows.last().map(|w| w.hwnd), url) {
-            (Some(hwnd), Some(url)) => self.open_url(hwnd, &url, Target::NewTab),
-            (Some(_), None) => {}
-            (None, url) => {
-                if let Some(hwnd) = self.new_window(private, None) {
-                    match url {
-                        Some(url) => self.open_url(hwnd, &url, Target::Current),
-                        None if !self.settings.welcomed && !private => self.open_url(hwnd, "frog://welcome", Target::Current),
-                        None => popup::open_palette(self, hwnd, popup::Mode::NewTab),
-                    }
+        if private || self.bring_back(again, &mut url).is_none() {
+            if let Some(hwnd) = self.new_window(private, None) {
+                match url {
+                    Some(url) => self.open_url(hwnd, &url, Target::Current),
+                    None if !self.settings.welcomed && !private => self.open_url(hwnd, "frog://welcome", Target::Current),
+                    None => popup::open_palette(self, hwnd, popup::Mode::NewTab),
                 }
             }
         }
         update::start(self);
+        ext::start_updates();
+    }
+
+    /// Opens the windows from last time again, if there were any. `url` goes in as the active
+    /// tab of the last one, so the tab active last time isn't loaded for nothing.
+    fn bring_back(&mut self, again: bool, url: &mut Option<String>) -> Option<HWND> {
+        if !self.settings.restore && !again {
+            return None;
+        }
+        let mut windows: Vec<SavedWindow> = self.store.load_session().windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
+        if let (Some(last), Some(url)) = (windows.last_mut(), url.as_ref().cloned()) {
+            last.active = last.tabs.len();
+            last.tabs.push(SavedTab { url, ..Default::default() });
+        }
+        let mut hwnd = None;
+        for saved in windows {
+            hwnd = self.new_window(false, Some(saved)).or(hwnd);
+        }
+        self.archive_old();
+        hwnd
+    }
+
+    /// Opens a window because the user asked for one. If only private ones are left, the tabs
+    /// of the normal one closed before are still saved, and come back with it.
+    fn open_window(&mut self, private: bool, mut url: Option<String>) -> Option<HWND> {
+        if !private && self.windows.iter().all(|w| w.private) {
+            if let Some(hwnd) = self.bring_back(false, &mut url) {
+                return Some(hwnd);
+            }
+        }
+        let hwnd = self.new_window(private, None)?;
+        if let Some(url) = url {
+            self.open_url(hwnd, &url, Target::Current);
+        }
+        Some(hwnd)
     }
 
     /// Calls `done` with what a restart now would lose, if anything.
@@ -583,32 +633,34 @@ impl App {
         });
     }
 
-    /// A second launch: `--private`, a URL, or nothing.
+    /// A second launch: `--private`, a URL, both, or nothing.
     pub fn on_second_launch(&mut self, arg: &str) {
-        let private = arg == "--private";
+        let (private, arg) = arg.strip_prefix("--private").map_or((false, arg), |rest| (true, rest.trim()));
         let existing = self.windows.iter().rev().find(|w| w.private == private).map(|w| w.hwnd);
-        let url = if private || arg.is_empty() { String::new() } else { resolve_input(arg, self.settings.search_template()) };
-        match existing {
-            Some(hwnd) if !url.is_empty() => {
+        let url = Some(resolve_input(arg, self.settings.search_template())).filter(|u| !u.is_empty());
+        let hwnd = match (existing, url) {
+            (Some(hwnd), Some(url)) => {
                 self.open_url(hwnd, &url, Target::NewTab);
-                window::bring_to_front(hwnd);
+                Some(hwnd)
             }
-            _ => {
-                if let Some(hwnd) = self.new_window(private, None) {
-                    if !url.is_empty() {
-                        self.open_url(hwnd, &url, Target::Current);
-                    }
-                    window::bring_to_front(hwnd);
-                }
-            }
+            (_, url) => self.open_window(private, url),
+        };
+        if let Some(hwnd) = hwnd {
+            window::bring_to_front(hwnd);
         }
     }
 
     pub fn new_window(&mut self, private: bool, saved: Option<SavedWindow>) -> Option<HWND> {
+        self.make_window(private, saved, None)
+    }
+
+    /// `first` is a tab from another window, whose page comes along as it is.
+    fn make_window(&mut self, private: bool, saved: Option<SavedWindow>, first: Option<Tab>) -> Option<HWND> {
         let near = self.windows.last().map(|w| w.hwnd);
         let known = |id: &str| self.settings.profiles.iter().any(|p| p.id == id);
         let profile = match (&saved, self.windows.last()) {
             (Some(s), _) if known(&s.profile) => s.profile.clone(),
+            _ if first.is_some() => first.as_ref().map(|t| t.profile.clone()).unwrap_or_default(),
             (None, Some(w)) if !private => w.profile.clone(),
             _ => FIRST_PROFILE.to_string(),
         };
@@ -638,6 +690,14 @@ impl App {
             }
             b.tidy();
         }
+        if let Some(tab) = first {
+            if let Some(web) = &tab.web {
+                web.set_parent(hwnd);
+            }
+            crate::web::moved(tab.id, hwnd);
+            active = tab.id;
+            b.tabs.push(tab);
+        }
         if !b.tabs.iter().any(|t| t.profile == profile) {
             let mut tab = Tab::new(self.new_id(), "");
             tab.profile = profile.clone();
@@ -665,6 +725,12 @@ impl App {
         }
         let Some(i) = self.windows.iter().position(|w| w.hwnd == hwnd) else { return };
         let b = self.windows.remove(i);
+        // Tabs that won't come back by themselves can be reopened one by one.
+        if !b.private && (normal_left > 0 || !self.settings.restore) {
+            for t in b.tabs.iter().filter(|t| t.url.starts_with("http")) {
+                self.store.push_closed(&t.url, t.label(), &t.profile);
+            }
+        }
         for t in &b.tabs {
             self.openers.remove(&t.id);
         }
@@ -719,7 +785,11 @@ impl App {
     /// A window has come to rest somewhere else.
     pub fn on_moved(&mut self, hwnd: HWND) {
         self.queue_save();
-        if let Some(web) = self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
+        let Some(w) = self.win(hwnd) else { return };
+        let (active, split) = (w.active, w.active_tab().map_or(0, |t| t.split));
+        // Every page that shows, so their own menus open in the right place.
+        let shown = w.tabs.iter().filter(|t| Some(t.id) == active || split != 0 && t.split == split);
+        for web in shown.chain(&w.panel).filter_map(|t| t.web.as_ref()) {
             unsafe {
                 let _ = web.controller.NotifyParentWindowPositionChanged();
             }
@@ -759,6 +829,10 @@ impl App {
             Ok(env) => {
                 self.env = Some(env);
                 self.start_waiting();
+                // Once the first pages have had their turn.
+                after(5000, || {
+                    try_with(|a| a.purge_profiles());
+                });
             }
             Err(e) => {
                 let text = h(&format!(
@@ -970,6 +1044,7 @@ impl App {
     // ---- Shield --------------------------------------------------------------------------
 
     fn publish_shield_scope(&self) {
+        POPUP_SITES.with_borrow_mut(|s| s.clone_from(&self.settings.popup_sites));
         SHIELD_SCOPE.with(|s| *s.borrow_mut() = (self.settings.shields, self.settings.unshielded_sites.clone()));
     }
 
@@ -988,9 +1063,7 @@ impl App {
                     a.start_waiting();
                 });
                 // Leave the network to the first page before fetching lists.
-                after(8000, || {
-                    try_with(|a| a.update_lists(false));
-                });
+                lists_in(8000);
             });
         });
     }
@@ -998,10 +1071,7 @@ impl App {
     pub fn update_lists(&mut self, force: bool) {
         let (dir, cookies) = (self.shield_dir(), self.settings.block_cookie_notices);
         if !force && !shield::needs_update(&dir, cookies) {
-            after(6 * 3600 * 1000, || {
-                try_with(|a| a.update_lists(false));
-            });
-            return;
+            return lists_in(6 * 3600 * 1000);
         }
         if std::mem::replace(&mut self.updating_lists, true) {
             return;
@@ -1022,9 +1092,7 @@ impl App {
                     a.list_error = result.err();
                     a.refresh_internal_pages();
                 });
-                after(6 * 3600 * 1000, || {
-                    try_with(|a| a.update_lists(false));
-                });
+                lists_in(6 * 3600 * 1000);
             });
         });
     }
@@ -1162,6 +1230,88 @@ impl App {
         }
     }
 
+    /// Finds out which of these pages would lose something if they closed. Pages that are awake
+    /// are asked, and one that doesn't answer isn't waited for.
+    fn losses(&mut self, hwnd: HWND, ids: &[TabId], done: impl FnOnce(&mut Self, Vec<(TabId, &'static str)>) + 'static) {
+        type Lost = Vec<(TabId, &'static str)>;
+        let lost: Rc<RefCell<Lost>> = Rc::default();
+        let left = Rc::new(std::cell::Cell::new(0usize));
+        let done = Rc::new(std::cell::Cell::new(Some(done)));
+        let finish = {
+            let (lost, done) = (lost.clone(), done.clone());
+            move || {
+                if let Some(f) = done.take() {
+                    let lost = lost.take();
+                    later(move || with(|a| f(a, lost)));
+                }
+            }
+        };
+        let Some(w) = self.win(hwnd) else { return };
+        for t in w.tabs.iter().filter(|t| ids.contains(&t.id)) {
+            if t.shared.downloads.get() > 0 {
+                lost.borrow_mut().push((t.id, "A download from here isn't finished yet."));
+                continue;
+            }
+            let Some(web) = t.web.as_ref().filter(|w| !w.internal && (!t.asleep || t.dirty)) else { continue };
+            if t.asleep {
+                web.resume();
+            }
+            left.set(left.get() + 1);
+            let (id, lost, left, finish) = (t.id, lost.clone(), left.clone(), finish.clone());
+            web.eval(LOSES_JS, move |loses| {
+                if loses == "true" {
+                    lost.borrow_mut().push((id, "What you typed here would be lost."));
+                }
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    finish();
+                }
+            });
+        }
+        if left.get() == 0 {
+            if let Some(f) = done.take() {
+                f(self, lost.take());
+            }
+            return;
+        }
+        after(600, finish);
+    }
+
+    /// Closes tabs for the user, who's asked first about one that would lose something.
+    pub fn ask_close(&mut self, hwnd: HWND, ids: Vec<TabId>) {
+        if self.win(hwnd).is_some_and(|w| w.peek.as_ref().is_some_and(|p| ids.contains(&p.tab.id))) {
+            return self.close_peek(hwnd);
+        }
+        let all = ids.clone();
+        self.losses(hwnd, &ids, move |a, lost| {
+            for &id in all.iter().filter(|id| !lost.iter().any(|l| l.0 == **id)) {
+                a.close_tab(hwnd, id);
+            }
+            if let Some(&(id, what)) = lost.first() {
+                a.activate(hwnd, id);
+                popup::open_question(a, hwnd, "Close this tab?", what, "Close Tab", Cmd::CloseTabNow(id));
+            }
+        });
+    }
+
+    /// Whether the window can close right now. If not it closes itself in a moment, or asks.
+    pub fn may_close(&mut self, hwnd: HWND) -> bool {
+        let Some(w) = self.win(hwnd).filter(|w| !w.closing) else { return true };
+        let ids: Vec<TabId> = w.tabs.iter().filter(|t| t.web.is_some()).map(|t| t.id).collect();
+        if ids.is_empty() {
+            return true;
+        }
+        self.losses(hwnd, &ids, move |a, lost| match lost.first() {
+            None => a.run(hwnd, Cmd::CloseWindowNow),
+            Some(&(id, what)) => {
+                window::bring_to_front(hwnd);
+                a.activate(hwnd, id);
+                popup::open_question(a, hwnd, "Close this window?", what, "Close Window", Cmd::CloseWindowNow);
+            }
+        });
+        false
+    }
+
     pub fn close_tab(&mut self, hwnd: HWND, id: TabId) {
         self.openers.remove(&id);
         let Some(w) = self.win(hwnd) else { return };
@@ -1180,15 +1330,23 @@ impl App {
         if w.tabs[i].is_blank() && w.visible().count() == 1 {
             return window::request_close(hwnd);
         }
-        let tab = w.tabs.remove(i);
         let private = w.private;
+        self.take_out(hwnd, id, |a, tab| {
+            if !private && tab.url.starts_with("http") {
+                a.store.push_closed(&tab.url, tab.label(), &tab.profile);
+            }
+        });
+    }
+
+    /// Takes a tab out of its window and hands it to `f`, then shows what was next to it.
+    fn take_out<R>(&mut self, hwnd: HWND, id: TabId, f: impl FnOnce(&mut Self, Tab) -> R) -> Option<R> {
+        let w = self.win(hwnd)?;
+        let i = w.tabs.iter().position(|t| t.id == id)?;
+        let tab = w.tabs.remove(i);
         // The rest of a split stays up.
         let beside = w.tabs.iter().find(|t| tab.split != 0 && t.split == tab.split).map(|t| t.id);
         w.tidy();
-        if !tab.is_blank() && !private && tab.url.starts_with("http") {
-            self.store.push_closed(&tab.url, tab.label(), &tab.profile);
-        }
-        drop(tab);
+        let out = f(self, tab);
         if self.win(hwnd).is_some_and(|w| w.active == Some(id)) {
             match beside {
                 Some(other) => self.activate(hwnd, other),
@@ -1202,6 +1360,24 @@ impl App {
         }
         self.relayout(hwnd);
         self.queue_save();
+        Some(out)
+    }
+
+    /// Moves a tab to a window of its own, with its page as it is.
+    fn move_out(&mut self, hwnd: HWND, id: TabId) {
+        let Some(w) = self.win(hwnd).filter(|w| w.visible().count() > 1) else { return };
+        let private = w.private;
+        self.openers.remove(&id);
+        let tab = self.take_out(hwnd, id, |_, mut tab| {
+            if let Some(web) = &tab.web {
+                web.set_visible(false);
+            }
+            (tab.pinned, tab.group, tab.split, tab.starting, tab.due) = (false, 0, 0, false, None);
+            tab
+        });
+        if tab.is_some() {
+            self.make_window(private, None, tab);
+        }
     }
 
     /// Selects the closest loaded, unpinned tab to position `i`, or opens a blank one.
@@ -1500,9 +1676,7 @@ impl App {
                 copy_text(hwnd, &if name.is_empty() { text } else { format!("## {name}\n\n{text}") });
             }
             GroupCmd::Close => {
-                for t in members {
-                    self.close_tab(hwnd, t);
-                }
+                self.ask_close(hwnd, members);
             }
         }
         self.relayout(hwnd);
@@ -1680,12 +1854,14 @@ impl App {
     }
 
     fn new_profile(&mut self, hwnd: HWND) {
-        let n = (2..).find(|n| !self.settings.profiles.iter().any(|p| p.id == format!("p{n}"))).unwrap_or(2);
+        let n = (2..).find(|n| !self.settings.profiles.iter().any(|p| p.name == format!("Profile {n}"))).unwrap_or(2);
+        // Never the name of an earlier one, whose logins might still be there.
+        let id = format!("p{:x}", crate::util::unix_ms());
         let theme = crate::theme::PALETTES[(self.settings.profiles.len() * 3) % crate::theme::PALETTES.len()].0;
-        self.settings.profiles.push(Profile { id: format!("p{n}"), name: format!("Profile {n}"), theme: theme.into() });
+        self.settings.profiles.push(Profile { id: id.clone(), name: format!("Profile {n}"), theme: theme.into() });
         self.queue_save();
         self.switch_profile(hwnd, self.settings.profiles.len() - 1);
-        popup::open_name(self, hwnd, popup::Naming::Profile(format!("p{n}")));
+        popup::open_name(self, hwnd, popup::Naming::Profile(id));
     }
 
     /// Sets a group's or profile's name.
@@ -1723,13 +1899,12 @@ impl App {
             return;
         }
         let limit = unix_now() - self.settings.archive_hours as i64 * 3600;
-        for w in &mut self.windows {
+        // A private tab would be gone for good.
+        for w in self.windows.iter_mut().filter(|w| !w.private) {
             let shown = w.shown();
             let old = |t: &Tab| t.used < limit && !t.pinned && !t.keep_awake && !t.audible && !t.dirty && !t.is_blank() && !shown.contains(&t.id);
             for t in w.tabs.extract_if(.., |t| old(t)) {
-                if !w.private {
-                    self.store.push_closed(&t.url, t.label(), &t.profile);
-                }
+                self.store.push_closed(&t.url, t.label(), &t.profile);
             }
             w.tidy();
             window::repaint(w.hwnd);
@@ -1737,21 +1912,19 @@ impl App {
     }
 
     fn new_note(&self) -> String {
-        format!("frog://note/{:x}", unix_now())
+        format!("frog://note/{:x}", crate::util::unix_ms())
     }
 
     fn on_tab(&mut self, hwnd: HWND, id: TabId, cmd: TabCmd) {
         match cmd {
             TabCmd::Close => {
                 // From the menu, closing a pinned tab that's already put away removes it.
-                self.close_tab(hwnd, id);
+                self.ask_close(hwnd, vec![id]);
             }
             TabCmd::CloseOthers => {
                 let ids: Vec<TabId> = self.win(hwnd).map(|w| w.visible().filter(|t| t.id != id && !t.pinned).map(|t| t.id).collect()).unwrap_or_default();
                 self.activate(hwnd, id);
-                for other in ids {
-                    self.close_tab(hwnd, other);
-                }
+                self.ask_close(hwnd, ids);
             }
             TabCmd::Pin => {
                 if let Some(w) = self.win(hwnd) {
@@ -1790,14 +1963,12 @@ impl App {
                     let i = self.win(hwnd).and_then(|w| w.tabs.iter().position(|t| t.id == id)).unwrap_or(0);
                     self.activate_neighbour(hwnd, i);
                 }
-                if let Some(t) = self.tab(hwnd, id) {
-                    t.unload();
-                }
-                window::repaint(hwnd);
+                self.put_to_sleep(hwnd, id);
             }
             TabCmd::Duplicate => {
-                if let Some(url) = self.tab(hwnd, id).map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
-                    let tab = Tab::new(self.new_id(), &url);
+                if let Some((url, profile)) = self.tab(hwnd, id).map(|t| (t.url.clone(), t.profile.clone())).filter(|t| !t.0.is_empty()) {
+                    let mut tab = Tab::new(self.new_id(), &url);
+                    tab.profile = profile;
                     let new = tab.id;
                     self.insert_tab(hwnd, tab, Some(id));
                     self.activate(hwnd, new);
@@ -1833,18 +2004,43 @@ impl App {
                 }
             }
             TabCmd::NewWindow => {
-                if let Some(url) = self.tab(hwnd, id).map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
-                    let private = self.win(hwnd).is_some_and(|w| w.private);
-                    if let Some(new) = self.new_window(private, None) {
-                        self.open_url(new, &url, Target::Current);
-                        self.close_tab(hwnd, id);
-                    }
+                if self.tab(hwnd, id).is_some_and(|t| !t.is_blank()) {
+                    self.move_out(hwnd, id);
                 }
             }
         }
     }
 
     // ---- Sleep ---------------------------------------------------------------------------
+
+    /// Lets go of a page now. One with something typed in it is only frozen, and one with a
+    /// download goes on until that's done.
+    fn put_to_sleep(&mut self, hwnd: HWND, id: TabId) {
+        let Some(t) = self.tab(hwnd, id) else { return };
+        if t.shared.downloads.get() > 0 {
+            t.due = Some(Instant::now() + Duration::from_secs(30));
+            return self.arm_sleeper();
+        }
+        match t.web.as_ref().filter(|w| !w.internal && !t.asleep) {
+            Some(web) => web.eval(DIRTY_JS, move |dirty| {
+                later(move || {
+                    try_with(|a| {
+                        if dirty == "true" {
+                            a.freeze(hwnd, id, true, Duration::ZERO);
+                        } else if !a.is_shown(hwnd, id) {
+                            if let Some(t) = a.tab(hwnd, id) {
+                                t.unload();
+                            }
+                        }
+                        window::repaint(hwnd);
+                    });
+                });
+            }),
+            None if t.asleep && t.dirty => {}
+            None => t.unload(),
+        }
+        window::repaint(hwnd);
+    }
 
     /// Sets one timer for the next tab that is due, or none if nothing is waiting.
     fn arm_sleeper(&mut self) {
@@ -2059,15 +2255,47 @@ impl App {
         match cmd {
             Cmd::NewTab => self.new_blank_tab(hwnd),
             Cmd::NewWindow | Cmd::NewPrivateWindow => {
-                if let Some(new) = self.new_window(cmd == Cmd::NewPrivateWindow, None) {
-                    popup::open_palette(self, new, popup::Mode::NewTab);
+                if let Some(new) = self.open_window(cmd == Cmd::NewPrivateWindow, None) {
+                    if self.active_tab(new).is_some_and(|t| t.is_blank()) {
+                        popup::open_palette(self, new, popup::Mode::NewTab);
+                    }
                 }
             }
             Cmd::CloseTab => {
                 if let Some(id) = active {
-                    self.close_tab(hwnd, id);
+                    self.ask_close(hwnd, vec![id]);
                 }
             }
+            Cmd::CloseTabNow(id) => self.close_tab(hwnd, id),
+            Cmd::CloseWindowNow => {
+                if let Some(w) = self.win(hwnd) {
+                    w.closing = true;
+                }
+                window::request_close(hwnd);
+            }
+            Cmd::Nothing => self.focus_page(hwnd),
+            Cmd::PopupMenu => popup::open_popup_menu(self, hwnd),
+            Cmd::OpenPopup(i) => {
+                if let Some(url) = self.active_tab(hwnd).and_then(|t| t.shared.popups.borrow().get(i).cloned()) {
+                    self.open_url(hwnd, &url, Target::NewTab);
+                }
+            }
+            Cmd::AllowPopups => {
+                let Some(site) = self.active_tab(hwnd).map(|t| short_host(&t.url).to_string()).filter(|s| !s.is_empty()) else { return };
+                if !self.settings.popup_sites.remove(&site) {
+                    self.settings.popup_sites.insert(site);
+                }
+                self.publish_shield_scope();
+                self.queue_save();
+                self.refresh_internal_pages();
+                self.run(hwnd, Cmd::Reload);
+            }
+            Cmd::ShowDownload(i) => {
+                if let Some((file, _)) = self.downloads.get(i) {
+                    show_in_folder(file);
+                }
+            }
+            Cmd::DownloadsFolder => open_folder("shell:Downloads", ""),
             Cmd::CloseWindow => window::request_close(hwnd),
             Cmd::Reopen => {
                 self.reopen(hwnd, None);
@@ -2114,6 +2342,13 @@ impl App {
             Cmd::HardReload => on_view(self, &|v| unsafe {
                 let _ = v.CallDevToolsProtocolMethod(w!("Page.reload"), w!("{\"ignoreCache\":true}"), None);
             }),
+            Cmd::ToggleSidebar if self.win(hwnd).is_some_and(|w| w.is_narrow()) => {
+                // There's no room for it by itself, so it comes and goes in this window only.
+                if let Some(w) = self.win(hwnd) {
+                    w.sidebar_anyway = !w.sidebar_anyway;
+                }
+                self.relayout(hwnd);
+            }
             Cmd::ToggleSidebar => {
                 self.settings.sidebar_open = !self.settings.sidebar_open;
                 self.queue_save();
@@ -2134,8 +2369,10 @@ impl App {
                 }
             }
             Cmd::Downloads => {
-                if let Some(web) = self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
-                    web.show_downloads();
+                // The engine's own list hangs on to a page.
+                match self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
+                    Some(web) => web.show_downloads(),
+                    None => popup::open_downloads_menu(self, hwnd),
                 }
             }
             Cmd::History => self.open_url(hwnd, "frog://history", Target::NewTab),
@@ -2237,6 +2474,13 @@ impl App {
                 }
             }),
             Cmd::DevTools => on_view(self, &|v| unsafe { let _ = v.OpenDevToolsWindow(); }),
+            Cmd::ZoomReset => {
+                if let Some(web) = self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
+                    unsafe {
+                        let _ = web.controller.SetZoomFactor(1.0);
+                    }
+                }
+            }
             Cmd::ZoomIn | Cmd::ZoomOut => {
                 if let Some(web) = self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
                     let mut z = 1.0;
@@ -2346,6 +2590,9 @@ impl App {
         self.publish_shield_scope();
         crate::video::ENABLED.store(self.settings.video_saver, std::sync::atomic::Ordering::Relaxed);
         keys::set_custom(&self.settings.shortcuts);
+        let removed: Vec<String> = old.profiles.iter().filter(|p| p.id != FIRST_PROFILE && !self.settings.profiles.iter().any(|q| q.id == p.id)).map(|p| p.id.clone()).collect();
+        let purge = !removed.is_empty();
+        self.settings.removed_profiles.extend(removed);
         let gone = |id: &str| !self.settings.profiles.iter().any(|p| p.id == id);
         if self.windows.iter().any(|w| gone(&w.profile) || w.tabs.iter().any(|t| gone(&t.profile))) {
             // Tabs of a removed profile go to the first one, without its logins.
@@ -2363,6 +2610,9 @@ impl App {
             for (hwnd, id) in actives {
                 self.activate(hwnd, id);
             }
+        }
+        if purge {
+            self.purge_profiles();
         }
         if (&old.profiles, &old.appearance, old.intensity, old.tabs_on_top) != (&self.settings.profiles, &self.settings.appearance, self.settings.intensity, self.settings.tabs_on_top) {
             self.retheme();
@@ -2382,17 +2632,148 @@ impl App {
         self.store.save_settings(&self.settings);
     }
 
-    pub fn clear_browsing_data(&mut self, hwnd: HWND) {
+    /// Pages that are open are told when it's done.
+    pub fn clear_browsing_data(&mut self) {
         self.store.clear_history();
         self.load_sites();
-        if let Some(p) = self.profile(hwnd).and_then(|p| p.cast::<ICoreWebView2Profile2>().ok()) {
-            unsafe {
-                let _ = p.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(|_| {
-                    later(|| with(|a| a.refresh_internal_pages()));
-                    Ok(())
-                })));
+        // Every profile, and the private windows too. Counted down as each one finishes.
+        let left = Rc::new(std::cell::Cell::new(1usize));
+        let failed = Rc::new(std::cell::Cell::new(false));
+        let done = {
+            let (left, failed) = (left.clone(), failed.clone());
+            move |ok: bool| {
+                if left.get() == 0 {
+                    return;
+                }
+                failed.set(failed.get() || !ok);
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    let failed = failed.get();
+                    later(move || with(|a| a.tell_pages(&serde_json::json!({ "type": "cleared", "failed": failed }).to_string())));
+                }
+            }
+        };
+        let give_up = done.clone();
+        let mut live: Vec<ICoreWebView2Profile> = Vec::new();
+        live.extend(self.windows.iter().filter(|w| w.private).flat_map(|w| &w.tabs).find_map(|t| t.web.as_ref()?.profile()));
+        let mut closed = Vec::new();
+        for p in &self.settings.profiles {
+            match self.windows.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).filter(|t| t.profile == p.id).find_map(|t| t.web.as_ref()?.profile()) {
+                Some(p) => live.push(p),
+                None => closed.push(p.id.clone()),
             }
         }
+        for p in live {
+            left.set(left.get() + 1);
+            clear_profile(&p, done.clone());
+        }
+        for name in closed {
+            left.set(left.get() + 1);
+            let done = done.clone();
+            self.hidden_page(&name, move |page| {
+                let Some((page, p)) = page.and_then(|c| Some((c.clone(), profile_of(&c)?))) else { return done(false) };
+                clear_profile(&p, move |ok| {
+                    // Not from inside its own callback.
+                    later(move || unsafe {
+                        let _ = page.Close();
+                    });
+                    done(ok);
+                });
+            });
+        }
+        done(true);
+        // It mustn't say it's still at it forever.
+        let (left, failed) = (left.clone(), failed.clone());
+        after(60_000, move || {
+            if left.get() > 0 {
+                failed.set(true);
+                left.set(1);
+                give_up(true);
+            }
+        });
+    }
+
+    /// Opens an empty page of a profile out of sight, for work on a profile that isn't in use.
+    fn hidden_page(&self, name: &str, done: impl FnOnce(Option<ICoreWebView2Controller>) + 'static) {
+        let done = Rc::new(std::cell::Cell::new(Some(done)));
+        let give = done.clone();
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |_, page| {
+            // A profile whose page has never loaded anything doesn't answer.
+            let loading = page.as_ref().map(|page| unsafe {
+                let (give, loaded, mut token) = (give.clone(), page.clone(), 0);
+                let web = page.CoreWebView2()?;
+                web.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                    if let Some(f) = give.take() {
+                        f(Some(loaded.clone()));
+                    }
+                    Ok(())
+                })), &mut token)?;
+                web.Navigate(w!("about:blank"))
+            });
+            if !matches!(loading, Some(Ok(()))) {
+                if let Some(f) = give.take() {
+                    f(None);
+                }
+            }
+            Ok(())
+        }));
+        let made = self.env.as_ref().ok_or(()).and_then(|env| unsafe {
+            let env = env.cast::<ICoreWebView2Environment10>().map_err(|_| ())?;
+            let options = env.CreateCoreWebView2ControllerOptions().map_err(|_| ())?;
+            if name != FIRST_PROFILE {
+                options.SetProfileName(&h(name)).map_err(|_| ())?;
+            }
+            env.CreateCoreWebView2ControllerWithOptions(HWND_MESSAGE, &options, &handler).map_err(|_| ())
+        });
+        if made.is_err() {
+            if let Some(f) = done.take() {
+                f(None);
+            }
+        }
+    }
+
+    /// Deletes what removed profiles have left on the disk: logins, cookies and the rest.
+    fn purge_profiles(&mut self) {
+        if self.env.is_none() {
+            return;
+        }
+        for name in self.settings.removed_profiles.clone() {
+            self.hidden_page(&name.clone(), move |page| {
+                let Some(p) = page.as_ref().and_then(profile_of) else { return };
+                // The engine closes the page with it, and deletes the folder when it next ends.
+                clear_profile(&p.clone(), move |cleared| {
+                    later(move || {
+                        let deleted = p.cast::<ICoreWebView2Profile8>().is_ok_and(|p| unsafe { p.Delete() }.is_ok());
+                        if !deleted {
+                            unsafe {
+                                let _ = page.map(|c| c.Close());
+                            }
+                        }
+                        if cleared || deleted {
+                            with(|a| {
+                                a.settings.removed_profiles.remove(&name);
+                                a.queue_save();
+                            });
+                        }
+                    });
+                });
+            });
+        }
+    }
+
+    fn tell_pages(&mut self, json: &str) {
+        for web in self.windows.iter().flat_map(|w| &w.tabs).filter_map(|t| t.web.as_ref()).filter(|w| w.internal) {
+            web.post_json(json);
+        }
+    }
+
+    // ---- Downloads -------------------------------------------------------------------------
+
+    /// `done` is empty while it's running, and then whether it worked.
+    pub fn on_download(&mut self, file: PathBuf, done: Option<bool>) {
+        self.downloads.retain(|d| d.0 != file);
+        self.downloads.insert(0, (file, done));
+        self.downloads.truncate(12);
     }
 
     /// Lets open settings pages pick up a change made elsewhere.
@@ -2403,6 +2784,60 @@ impl App {
                 web.post_json(&json);
             }
         }
+    }
+}
+
+/// Looks for new block lists after a while. There's only ever one such wait.
+fn lists_in(ms: u32) {
+    thread_local!(static LAST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    let me = LAST.get().wrapping_add(1);
+    LAST.set(me);
+    after(ms, move || {
+        if LAST.get() == me {
+            try_with(|a| a.update_lists(false));
+        }
+    });
+}
+
+fn profile_of(page: &ICoreWebView2Controller) -> Option<ICoreWebView2Profile> {
+    unsafe { page.CoreWebView2().ok()?.cast::<ICoreWebView2_13>().ok()?.Profile().ok() }
+}
+
+fn clear_profile(p: &ICoreWebView2Profile, done: impl FnOnce(bool) + 'static) {
+    let done = Rc::new(std::cell::Cell::new(Some(done)));
+    // The answer only comes while someone holds on to the profile.
+    let (tell, held) = (done.clone(), std::cell::Cell::new(Some(p.clone())));
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |r| {
+        let held = held.take();
+        later(move || drop(held));
+        if let Some(f) = tell.take() {
+            f(r.is_ok());
+        }
+        Ok(())
+    }));
+    let started = p.cast::<ICoreWebView2Profile2>().and_then(|p| unsafe { p.ClearBrowsingDataAll(&handler) });
+    if started.is_err() {
+        if let Some(f) = done.take() {
+            f(false);
+        }
+    }
+}
+
+/// Hands an address to the program Windows has for it.
+pub fn open_outside(url: &str) {
+    open_folder(url, "");
+}
+
+fn open_folder(what: &str, args: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    unsafe { ShellExecuteW(None, w!("open"), &h(what), &h(args), None, SW_SHOWNORMAL) };
+}
+
+fn show_in_folder(file: &std::path::Path) {
+    if file.exists() {
+        open_folder("explorer.exe", &format!("/select,\"{}\"", file.display()));
+    } else {
+        open_folder("shell:Downloads", "");
     }
 }
 

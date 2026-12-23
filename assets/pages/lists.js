@@ -60,8 +60,18 @@ if (page === 'history') {
   $('new').onclick = () => send('new-note');
 } else {
   $('store').onclick = () => send('open', { url: 'https://chromewebstore.google.com/category/extensions' });
-  on.state = ({ extensions, extension_error }) => {
+  $('check').onclick = () => send('extension', { id: '', do: 'check' });
+  on.state = ({ extensions, extension_error, extension_checking }) => {
     $('error').textContent = extension_error;
+    $('check').hidden = !extensions.length;
+    $('check').disabled = extension_checking;
+    $('check').textContent = extension_checking ? 'Checking…' : 'Check for updates';
+    const newer = (e, act) => {
+      if (!e.newer) return [];
+      const yes = make('button', { textContent: `Update to ${e.newer.version}`, disabled: extension_checking });
+      yes.onclick = () => act('update');
+      return [make('p', { className: 'clash', textContent: `Version ${e.newer.version} wants more: ${e.newer.access.join(' · ')}` }), yes];
+    };
     const rows = extensions.map(e => {
       const act = what => send('extension', { id: e.id, do: what });
       const toggle = make('input', { type: 'checkbox', className: 'switch', checked: e.enabled, ariaLabel: `${e.name} on` });
@@ -70,7 +80,7 @@ if (page === 'history') {
       options.onclick = () => act('options');
       const remove = make('button', { textContent: 'Remove' });
       remove.onclick = () => act('remove');
-      return make('div', { className: 'row' }, make('div', {}, make('strong', { textContent: `${e.name} ${e.version}` }), make('p', { textContent: e.description }), make('p', { textContent: e.access.join(' · ') })),
+      return make('div', { className: 'row' }, make('div', {}, make('strong', { textContent: `${e.name} ${e.version}` }), make('p', { textContent: e.description }), make('p', { textContent: e.access.join(' · ') }), ...newer(e, act)),
         make('div', { className: 'buttons' }, options, remove, toggle));
     });
     $('list').replaceChildren(rows.length ? box(rows) : empty('No extensions yet.'));

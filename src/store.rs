@@ -69,6 +69,10 @@ pub struct Settings {
     pub shields: bool,
     pub block_cookie_notices: bool,
     pub unshielded_sites: BTreeSet<String>,
+    /// Sites that may open pop-ups by themselves.
+    pub popup_sites: BTreeSet<String>,
+    /// Profiles that are gone but whose data hasn't been deleted yet.
+    pub removed_profiles: BTreeSet<String>,
     pub blocked_total: u64,
     /// Look for new versions of Frog.
     pub updates: bool,
@@ -104,6 +108,8 @@ impl Default for Settings {
             shields: true,
             block_cookie_notices: false,
             unshielded_sites: BTreeSet::new(),
+            popup_sites: BTreeSet::new(),
+            removed_profiles: BTreeSet::new(),
             blocked_total: 0,
             updates: true,
             version: String::new(),
@@ -148,6 +154,8 @@ impl Settings {
             self.profiles.insert(0, Profile { id: FIRST_PROFILE.into(), name: "Personal".into(), theme: self.theme.clone() });
         }
         self.theme = Settings::default().theme;
+        // Keys Frog can't recognise would leave a command with none that work.
+        self.shortcuts.retain(|_, keys| keys.is_empty() || crate::keys::parse(keys).is_some());
         for p in &mut self.profiles {
             p.id.retain(|c| c.is_ascii_alphanumeric());
             p.name = p.name.trim().chars().take(24).collect();
@@ -155,8 +163,15 @@ impl Settings {
                 p.name = "Profile".into();
             }
         }
+        let profiles = &self.profiles;
+        self.removed_profiles.retain(|id| is_profile_id(id) && !profiles.iter().any(|p| p.id == *id));
         self
     }
+}
+
+/// Whether `id` is one Frog gives to profiles: a "p" and a hexadecimal number.
+fn is_profile_id(id: &str) -> bool {
+    id.strip_prefix('p').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
@@ -263,6 +278,17 @@ impl Store {
 
     pub fn load_settings(&self) -> Settings {
         read_json::<Settings>(&self.dir.join("settings.json")).sanitize()
+    }
+
+    /// Profiles the engine still has data of, but that aren't in the settings any more.
+    pub fn leftover_profiles(&self, s: &Settings) -> Vec<String> {
+        let Ok(all) = std::fs::read_dir(self.dir.join("engine").join("EBWebView")) else { return vec![] };
+        all.flatten()
+            .filter(|d| d.path().join("Preferences").exists())
+            // The engine puts its own word in front of the name it was given.
+            .filter_map(|d| d.file_name().to_str()?.strip_prefix("WV2Profile_").map(String::from))
+            .filter(|n| is_profile_id(n) && !s.profiles.iter().any(|p| p.id == *n))
+            .collect()
     }
 
     pub fn save_settings(&self, s: &Settings) {

@@ -60,6 +60,9 @@ pub const ACTIONS: &[Action] = &[
     a("copilot", "Open Copilot", Cmd::Assistant(4), ""),
     a("settings", "Settings", Cmd::Settings, "Ctrl+,"),
     a("fullscreen", "Full Screen", Cmd::Fullscreen, "F11"),
+    a("menu", "Menu", Cmd::Menu, "Alt+F"),
+    a("zoom-reset", "Normal Size", Cmd::ZoomReset, "Ctrl+0"),
+    a("shield", "Shield for This Site", Cmd::ShieldPanel, ""),
 ];
 
 /// Extra keys that always work, as in other browsers.
@@ -73,6 +76,7 @@ const ALIASES: &[(&str, Cmd)] = &[
     ("Ctrl+PageUp", Cmd::PrevTab),
     ("F5", Cmd::Reload),
     ("Ctrl+F5", Cmd::HardReload),
+    ("F10", Cmd::Menu),
 ];
 
 type Combo = (u16, bool, bool, bool);
@@ -80,7 +84,9 @@ type Combo = (u16, bool, bool, bool);
 const NAMED: &[(&str, VIRTUAL_KEY)] = &[
     ("Tab", VK_TAB), ("Left", VK_LEFT), ("Right", VK_RIGHT), ("Up", VK_UP), ("Down", VK_DOWN), ("PageUp", VK_PRIOR), ("PageDown", VK_NEXT),
     ("Home", VK_HOME), ("End", VK_END), ("Space", VK_SPACE), (",", VK_OEM_COMMA), (".", VK_OEM_PERIOD), ("/", VK_OEM_2), (";", VK_OEM_1),
-    ("'", VK_OEM_7), ("[", VK_OEM_4), ("]", VK_OEM_6), ("\\", VK_OEM_5), ("`", VK_OEM_3),
+    ("'", VK_OEM_7), ("[", VK_OEM_4), ("]", VK_OEM_6), ("\\", VK_OEM_5), ("`", VK_OEM_3), ("-", VK_OEM_MINUS), ("=", VK_OEM_PLUS),
+    ("Enter", VK_RETURN), ("Backspace", VK_BACK), ("Delete", VK_DELETE), ("Insert", VK_INSERT), ("Num0", VK_NUMPAD0), ("Num1", VK_NUMPAD1), ("Num2", VK_NUMPAD2),
+    ("Num3", VK_NUMPAD3), ("Num4", VK_NUMPAD4), ("Num5", VK_NUMPAD5), ("Num6", VK_NUMPAD6), ("Num7", VK_NUMPAD7), ("Num8", VK_NUMPAD8), ("Num9", VK_NUMPAD9),
 ];
 
 /// Reads `Ctrl+Shift+T`. A letter or digit needs Ctrl or Alt, or it couldn't be typed any more.
@@ -113,7 +119,9 @@ fn table(custom: &BTreeMap<String, String>) -> HashMap<Combo, Cmd> {
     let mut map: HashMap<Combo, Cmd> = ALIASES.iter().filter_map(|(k, c)| Some((parse(k)?, *c))).collect();
     // Where Chrome keeps its task manager.
     map.insert((VK_ESCAPE.0, false, true, false), Cmd::Usage);
-    for a in ACTIONS.iter().filter(|a| !custom.contains_key(a.id)) {
+    // Keys that can't be read don't take away the ones that work.
+    let chosen = |id: &str| custom.get(id).is_some_and(|k| k.is_empty() || parse(k).is_some());
+    for a in ACTIONS.iter().filter(|a| !chosen(a.id)) {
         map.extend(parse(a.keys).map(|k| (k, a.cmd)));
     }
     // Chosen keys win over built-in ones.
@@ -182,6 +190,9 @@ mod tests {
         assert_eq!(t.get(&parse("Ctrl+R").unwrap()), Some(&Cmd::NewTab));
         assert_eq!(t.get(&parse("Ctrl+T").unwrap()), None);
         assert_eq!(t.get(&parse("Ctrl+Shift+U").unwrap()), None, "cleared");
+        let broken = table(&BTreeMap::from([("new-tab".to_string(), "Ctrl+VolumeUp".to_string())]));
+        assert_eq!(broken.get(&parse("Ctrl+T").unwrap()), Some(&Cmd::NewTab), "keys that can't work change nothing");
+        assert!(parse("Ctrl+Enter").is_some() && parse("Ctrl+Num5").is_some() && parse("Shift+Enter").is_none());
         assert!(parse("T").is_none() && parse("Shift+T").is_none() && parse("Ctrl+Nope").is_none() && parse("F11").is_some());
     }
 }

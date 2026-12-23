@@ -4,6 +4,7 @@
 //! spot (request filtering, navigation) or queue a job with [`dispatch::later`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use serde_json::{json, Value};
@@ -33,6 +34,8 @@ pub struct Shared {
     /// How much of `blocked` is already in the lifetime total.
     pub counted: Cell<u32>,
     pub downloads: Cell<u32>,
+    /// Addresses this page wanted to open in new windows without being asked to.
+    pub popups: RefCell<Vec<String>>,
     /// Counts navigations, so late callbacks can tell they're for a page that has gone.
     pub visit: Cell<u32>,
     /// The document has been parsed, though trackers and images may still be loading.
@@ -54,6 +57,20 @@ impl Shared {
     pub fn new(internal: bool) -> Rc<Self> {
         Rc::new(Self { internal, ..Default::default() })
     }
+}
+
+thread_local! {
+    /// Tabs that were moved to another window, and which. Their pages' handlers know the first.
+    static MOVED: RefCell<HashMap<TabId, isize>> = RefCell::default();
+}
+
+pub fn moved(id: TabId, to: HWND) {
+    MOVED.with_borrow_mut(|m| m.insert(id, to.0 as isize));
+}
+
+/// The window a tab is in now, if it started out in `win`.
+fn at(win: HWND, id: TabId) -> HWND {
+    MOVED.with_borrow(|m| m.get(&id).map_or(win, |&w| HWND(w as *mut _)))
 }
 
 pub struct Web {
@@ -160,13 +177,13 @@ impl Web {
                 if url.starts_with("frog:") != sh.internal {
                     args.SetCancel(true)?;
                     if sh.internal && url.starts_with("http") {
-                        later(move || app::with(|a| a.open_url(win, &url, app::Target::NewTab)));
+                        later(move || app::with(|a| a.open_url(at(win, id), &url, app::Target::NewTab)));
                     }
                     return Ok(());
                 }
                 sh.ready.set(false);
                 begin_page(&view, &sh, &url);
-                later(move || app::with(|a| a.on_loading(win, id, true)));
+                later(move || app::with(|a| a.on_loading(at(win, id), id, true)));
                 Ok(())
             })),
             &mut token,
@@ -177,14 +194,14 @@ impl Web {
                 if let Some(args) = args {
                     let _ = args.IsSuccess(&mut ok);
                 }
-                later(move || app::with(|a| a.on_loaded(win, id, ok.as_bool())));
+                later(move || app::with(|a| a.on_loaded(at(win, id), id, ok.as_bool())));
                 Ok(())
             })),
             &mut token,
         )?;
         self.view.add_ContentLoading(
             &ContentLoadingEventHandler::create(Box::new(move |_, _| {
-                later(move || app::with(|a| a.on_arrived(win, id)));
+                later(move || app::with(|a| a.on_arrived(at(win, id), id)));
                 Ok(())
             })),
             &mut token,
@@ -215,7 +232,7 @@ impl Web {
             let (mut back, mut fwd) = (BOOL(0), BOOL(0));
             let _ = view.CanGoBack(&mut back);
             let _ = view.CanGoForward(&mut fwd);
-            later(move || app::with(|a| a.on_page(win, id, url, title, back.as_bool(), fwd.as_bool())));
+            later(move || app::with(|a| a.on_page(at(win, id), id, url, title, back.as_bool(), fwd.as_bool())));
         };
         self.view.add_SourceChanged(&SourceChangedEventHandler::create(Box::new(move |v, _| { changed(v); Ok(()) })), &mut token)?;
         self.view.add_HistoryChanged(&HistoryChangedEventHandler::create(Box::new(move |v, _| { changed(v); Ok(()) })), &mut token)?;
@@ -256,7 +273,7 @@ impl Web {
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args.filter(|a| read_pwstr(|p| a.Source(p)).starts_with("frog://")) {
                         let json = read_pwstr(|p| args.WebMessageAsJson(p));
-                        later(move || app::with(|a| pages::on_message(a, win, id, &json)));
+                        later(move || app::with(|a| pages::on_message(a, at(win, id), id, &json)));
                     }
                     Ok(())
                 })),
@@ -304,7 +321,7 @@ impl Web {
                     let sh = sh.clone();
                     after(400, move || {
                         sh.refresh_queued.set(false);
-                        app::with(|a| a.on_blocked(win, id));
+                        app::with(|a| a.on_blocked(at(win, id), id));
                     });
                 }
                 Ok(())
@@ -328,7 +345,7 @@ impl Web {
                         &GetFaviconCompletedHandler::create(Box::new(move |_, s| {
                             let png = s.map(|s| read_stream(&s, 1 << 20)).unwrap_or_default();
                             if !png.is_empty() {
-                                later(move || app::with(|a| a.on_favicon(win, id, &page, &png)));
+                                later(move || app::with(|a| a.on_favicon(at(win, id), id, &page, &png)));
                             }
                             Ok(())
                         })),
@@ -343,7 +360,7 @@ impl Web {
                 let (mut playing, mut muted) = (BOOL(0), BOOL(0));
                 let _ = v.IsDocumentPlayingAudio(&mut playing);
                 let _ = v.IsMuted(&mut muted);
-                later(move || app::with(|a| a.on_audio(win, id, playing.as_bool(), muted.as_bool())));
+                later(move || app::with(|a| a.on_audio(at(win, id), id, playing.as_bool(), muted.as_bool())));
             };
             v.add_IsDocumentPlayingAudioChanged(&IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |v, _| { audio(v); Ok(()) })), &mut token)?;
             v.add_IsMutedChanged(&IsMutedChangedEventHandler::create(Box::new(move |v, _| { audio(v); Ok(()) })), &mut token)?;
@@ -354,6 +371,9 @@ impl Web {
                 &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                     let Some(op) = args.and_then(|a| a.DownloadOperation().ok()) else { return Ok(()) };
                     sh.downloads.set(sh.downloads.get() + 1);
+                    let file = std::path::PathBuf::from(read_pwstr(|p| op.ResultFilePath(p)));
+                    let started = file.clone();
+                    later(move || app::with(|a| a.on_download(started, None)));
                     let (sh, done) = (sh.clone(), Cell::new(false));
                     op.add_StateChanged(
                         &StateChangedEventHandler::create(Box::new(move |op, _| {
@@ -363,6 +383,8 @@ impl Web {
                             }
                             if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && !done.replace(true) {
                                 sh.downloads.set(sh.downloads.get().saturating_sub(1));
+                                let (file, ok) = (file.clone(), state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
+                                later(move || app::with(|a| a.on_download(file, Some(ok))));
                             }
                             Ok(())
                         })),
@@ -380,7 +402,7 @@ impl Web {
                 }
                 match kind {
                     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => later(|| app::with(|a| a.on_engine_exit())),
-                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => later(move || app::with(|a| a.on_crash(win, id))),
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => later(move || app::with(|a| a.on_crash(at(win, id), id))),
                     _ => {}
                 }
                 Ok(())
@@ -389,18 +411,25 @@ impl Web {
         )
     }
 
-    unsafe fn on_window_requests(&self, win: HWND, id: TabId, _shared: &Rc<Shared>) -> Result<()> {
+    unsafe fn on_window_requests(&self, win: HWND, id: TabId, shared: &Rc<Shared>) -> Result<()> {
         let mut token = 0;
+        let sh = shared.clone();
         self.view.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut by_user = BOOL(0);
                 args.IsUserInitiated(&mut by_user)?;
                 args.SetHandled(true)?;
-                if !by_user.as_bool() {
-                    return Ok(()); // A pop-up nobody asked for.
-                }
                 let url = read_pwstr(|p| args.Uri(p));
+                if !by_user.as_bool() && !app::popups_allowed(host_of(&sh.page.borrow())) {
+                    // A pop-up nobody asked for. The toolbar says so and offers it.
+                    let mut all = sh.popups.borrow_mut();
+                    if url.starts_with("http") && all.len() < 8 && !all.contains(&url) {
+                        all.push(url);
+                        later(move || app::with(|a| a.relayout(at(win, id))));
+                    }
+                    return Ok(());
+                }
                 if url.starts_with("frog:") {
                     return Ok(());
                 }
@@ -409,14 +438,14 @@ impl Web {
                 // Shift+click peeks at the link.
                 let peek = down(VK_SHIFT) && !down(VK_CONTROL);
                 let opener = Opener { deferral: args.GetDeferral()?, args };
-                later(move || app::with(|a| a.open_child(win, id, url, opener, background, peek)));
+                later(move || app::with(|a| a.open_child(at(win, id), id, url, opener, background, peek)));
                 Ok(())
             })),
             &mut token,
         )?;
         self.view.add_WindowCloseRequested(
             &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
-                later(move || app::with(|a| a.close_tab(win, id)));
+                later(move || app::with(|a| a.close_tab(at(win, id), id)));
                 Ok(())
             })),
             &mut token,
@@ -427,7 +456,7 @@ impl Web {
                 if let Some(v) = v {
                     v.ContainsFullScreenElement(&mut on)?;
                 }
-                later(move || app::with(|a| a.set_fullscreen(win, on.as_bool())));
+                later(move || app::with(|a| a.set_fullscreen(at(win, id), on.as_bool())));
                 Ok(())
             })),
             &mut token,
@@ -440,10 +469,10 @@ impl Web {
                 args.VirtualKey(&mut key)?;
                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
                     if key as u16 == VK_ESCAPE.0 {
-                        later(move || app::with(|a| a.on_escape(win, id)));
+                        later(move || app::with(|a| a.on_escape(at(win, id), id)));
                     } else if let Some(cmd) = keys::command(key as u16) {
                         args.SetHandled(true)?;
-                        later(move || app::with(|a| a.run(win, cmd)));
+                        later(move || app::with(|a| a.run(at(win, id), cmd)));
                     }
                 }
                 Ok(())
@@ -452,7 +481,7 @@ impl Web {
         )?;
         self.controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
-                later(move || app::with(|a| a.on_page_focus(win, id)));
+                later(move || app::with(|a| a.on_page_focus(at(win, id), id)));
                 Ok(())
             })),
             &mut token,
@@ -574,6 +603,15 @@ impl Web {
                 let _ = v.SetIsMuted(!muted.as_bool());
             }
         }
+    }
+
+    /// In percent.
+    pub fn zoom(&self) -> i32 {
+        let mut z = 1.0;
+        unsafe {
+            let _ = self.controller.ZoomFactor(&mut z);
+        }
+        (z * 100.0).round() as i32
     }
 
     pub fn show_downloads(&self) {
@@ -708,6 +746,7 @@ pub fn eval(view: &ICoreWebView2, js: &str, done: impl FnOnce(String) + 'static)
 fn begin_page(view: &ICoreWebView2, sh: &Rc<Shared>, url: &str) {
     sh.visit.set(sh.visit.get().wrapping_add(1));
     sh.blocked.set(0);
+    sh.popups.borrow_mut().clear();
     *sh.page.borrow_mut() = url.to_string();
     if sh.internal {
         return;
@@ -773,6 +812,6 @@ getComputedStyle(document.documentElement).colorScheme.includes('dark')&&matchMe
 fn read_page_color(view: &ICoreWebView2, win: HWND, id: TabId) {
     eval(view, PAGE_COLOR_JS, move |json| {
         let color = serde_json::from_str::<String>(&json).ok().and_then(|s| Color::from_css(&s));
-        later(move || app::with(|a| a.on_page_color(win, id, color)));
+        later(move || app::with(|a| a.on_page_color(at(win, id), id, color)));
     });
 }

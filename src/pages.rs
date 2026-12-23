@@ -76,6 +76,7 @@ pub fn state(app: &mut App) -> String {
         "lists": { "updated": shield::last_update(&app.shield_dir()), "updating": app.updating_lists, "error": app.list_error },
         "extensions": extensions,
         "extension_error": app.ext.error,
+        "extension_checking": app.ext.checking,
         "imports": import::sources().iter().map(|s| json!({ "key": s.0, "name": s.1 })).collect::<Vec<_>>(),
         "import_note": app.import_note,
         "version": env!("CARGO_PKG_VERSION"),
@@ -141,6 +142,8 @@ pub fn on_message(app: &mut App, hwnd: HWND, id: TabId, text: &str) {
                 "on" => ext::set_enabled(app, hwnd, &which, true),
                 "off" => ext::set_enabled(app, hwnd, &which, false),
                 "remove" => ext::remove(app, hwnd, &which),
+                "check" => ext::update_all(app),
+                "update" => ext::update_one(app, &which),
                 "options" => {
                     if let Some(e) = ext::list(app).iter().find(|e| e.id == which && !e.options.is_empty()) {
                         let url = format!("chrome-extension://{}/{}", e.id, e.options);
@@ -187,8 +190,7 @@ pub fn on_message(app: &mut App, hwnd: HWND, id: TabId, text: &str) {
             state(app)
         }
         "clear-data" => {
-            app.clear_browsing_data(hwnd);
-            json!({ "type": "cleared" }).to_string()
+            return app.clear_browsing_data();
         }
         "default-browser" => {
             unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:defaultapps"), None, None, SW_SHOWNORMAL) };

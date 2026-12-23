@@ -5,6 +5,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=GITHUB_REPOSITORY");
     let repo = std::env::var("FROG_REPO").or_else(|_| std::env::var("GITHUB_REPOSITORY")).unwrap_or_default();
     println!("cargo:rustc-env=FROG_REPO={repo}");
+    // Windows' own files only ever come from Windows' folder. Otherwise a file with the right name
+    // next to the installer, say in Downloads, would be run in its place.
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    // Only screen readers and their like need this one.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:uiautomationcore.dll");
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     println!("cargo:rerun-if-changed=assets/frog.ico");
     println!("cargo:rerun-if-changed=assets/frog.manifest");
     winresource::WindowsResource::new()

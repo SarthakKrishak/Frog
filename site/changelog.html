@@ -33,6 +33,21 @@
 <main id="main">
 <div class="band"><h1>What's new</h1><p>Every version of Frog, and what changed in it.</p></div>
 <div class="plain log">
+<article id="v0.4.1">
+<time datetime="2026-12-23"><b>Version 0.4.1</b>December 23, 2026</time>
+<h2>Nothing gets lost</h2>
+<p class="intro">A release for the things that should just work: your tabs, your typing, your downloads and your privacy.</p>
+<ul class="news">
+<li><b>Frog asks before you lose something</b><p>Closing a tab or window with unsent typing or a running download asks first. Putting a tab to sleep or moving it to a new window keeps what you typed.</p></li>
+<li><b>Tabs come back</b><p>The tabs of a closed window are in Recently Closed, and opening Frog again while a private window is up no longer replaces your old tabs.</p></li>
+<li><b>Clear everything means everything</b><p>It clears every profile, not only the open one, and says when it is done. Removing a profile now deletes its logins and data as well.</p></li>
+<li><b>Extensions stay up to date</b><p>Frog looks for new versions once a day. One that wants to do more than before waits for your yes, and the list of what an extension may do is now complete.</p></li>
+<li><b>Blocked pop-ups can be seen</b><p>A button in the toolbar shows what was blocked, opens it, or allows a site.</p></li>
+<li><b>Works with screen readers</b><p>Tabs, toolbar and menus can be read and used with a screen reader, and every button says what it does when you point at it.</p></li>
+<li><b>Fits small windows</b><p>The toolbar and sidebar make room in narrow windows, and long menus scroll instead of running off the screen.</p></li>
+<li><b>A safer installer</b><p>Windows files next to the installer in your downloads folder can no longer be run in its place.</p></li>
+</ul>
+</article>
 <article id="v0.4.0">
 <time datetime="2026-12-23"><b>Version 0.4.0</b>December 23, 2026</time>
 <h2>Ask Frog, talk to it, teach it</h2>
@@ -116,8 +131,8 @@
   <li><div class="shot windows" aria-hidden="true"><b>Windows protected your PC</b><small>SmartScreen stopped an unrecognised app from starting. <u>More info</u></small><em>Run anyway</em></div><p><b>Windows may step in.</b> Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p></li>
 </ol>
   <p class="aside">On a work PC, or with Smart App Control on, Windows may not offer that choice. If so, please wait for the signed version.</p>
-  <div class="go"><a class="btn" id="get-go" href="FrogSetup.exe" download><svg width="15" height="15" aria-hidden="true"><use href="#i-down"/></svg><span>Download anyway</span></a><form method="dialog"><button class="btn plainly">Not now</button></form><small>Version <span data-of="version">0.4.0</span>, <span data-of="size">9.5 MB</span></small></div>
-  <details><summary>Check that the file is ours</summary><p>Its SHA-256 should be <code data-of="sha">ceec1d58ec61289e845f5d8c38ceb1ac3ff38fc909127d967959cdf492768d1a</code>. In PowerShell: <code>Get-FileHash FrogSetup.exe</code></p></details>
+  <div class="go"><a class="btn" id="get-go" href="FrogSetup.exe" download><svg width="15" height="15" aria-hidden="true"><use href="#i-down"/></svg><span>Download anyway</span></a><form method="dialog"><button class="btn plainly">Not now</button></form><small>Version <span data-of="version">0.4.1</span>, <span data-of="size">9.7 MB</span></small></div>
+  <details><summary>Check that the file is ours</summary><p>Its SHA-256 should be <code data-of="sha">59812a3d6917d49b192f8c16b5f9b24b38d3093f3082af0753945ba22138cf3e</code>. In PowerShell: <code>Get-FileHash FrogSetup.exe</code></p></details>
 </dialog>
 <!--/part-->
 <script src="site.js"></script>

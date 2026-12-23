@@ -18,9 +18,11 @@ public static class Snap {
   static double Ms(Action a) { var t = Stopwatch.StartNew(); a(); return t.Elapsed.TotalMilliseconds; }
   static void Send(IntPtr h, uint m, int w) { IntPtr r; SendMessageTimeout(h, m, (IntPtr)w, IntPtr.Zero, 0, 10000, out r); }
   static string Sum(List<double> l) { var s = l.OrderBy(x => x).ToList(); return string.Format("median {0,6:n1}   95% {1,6:n1}   worst {2,6:n1} ms", s[s.Count / 2], s[(int)(s.Count * .95)], s[s.Count - 1]); }
-  // Each step waits until the window has dealt with it, including its drawing.
-  public static string Move(IntPtr h) { var l = new List<double>(); for (int i = 0; i < 150; i++) { int n = i; l.Add(Ms(() => { SetWindowPos(h, IntPtr.Zero, 60 + n * 2, 30 + n % 40, 0, 0, 0x15); Send(h, 0, 0); })); Thread.Sleep(6); } return Sum(l); }
-  public static string Size(IntPtr h) { var l = new List<double>(); for (int i = 0; i < 80; i++) { int n = i; l.Add(Ms(() => { SetWindowPos(h, IntPtr.Zero, 0, 0, 1100 + n * 5, 760 + n * 2, 0x16); Send(h, 0x0F, 0); Send(h, 0, 0); })); Thread.Sleep(8); } return Sum(l); }
+  // As in a real drag, the window is told that one begins and ends. Each step waits until the window has dealt with it, including its drawing.
+  public static string Move(IntPtr h) { Send(h, 0x231, 0); try { return Moves(h); } finally { Send(h, 0x232, 0); } }
+  static string Moves(IntPtr h) { var l = new List<double>(); for (int i = 0; i < 150; i++) { int n = i; l.Add(Ms(() => { SetWindowPos(h, IntPtr.Zero, 60 + n * 2, 30 + n % 40, 0, 0, 0x15); Send(h, 0, 0); })); Thread.Sleep(6); } return Sum(l); }
+  public static string Size(IntPtr h) { Send(h, 0x231, 0); try { return Sizes(h); } finally { Send(h, 0x232, 0); } }
+  static string Sizes(IntPtr h) { var l = new List<double>(); for (int i = 0; i < 80; i++) { int n = i; l.Add(Ms(() => { SetWindowPos(h, IntPtr.Zero, 0, 0, 1100 + n * 5, 760 + n * 2, 0x16); Send(h, 0x0F, 0); Send(h, 0, 0); })); Thread.Sleep(8); } return Sum(l); }
   static IntPtr At(int x, int y) { return (IntPtr)((y << 16) | (x & 0xffff)); }
   static void SendAt(IntPtr h, uint m, int x, int y) { IntPtr r; SendMessageTimeout(h, m, IntPtr.Zero, At(x, y), 0, 10000, out r); }
   static IntPtr Popup(int pid) { IntPtr o = IntPtr.Zero; EnumWindows((h, p) => { int q; GetWindowThreadProcessId(h, out q); if (q != pid || !IsWindowVisible(h)) return true; var s = new StringBuilder(99); GetClassName(h, s, 99); if (s.ToString() == "FrogPopup") o = h; return true; }, IntPtr.Zero); return o; }

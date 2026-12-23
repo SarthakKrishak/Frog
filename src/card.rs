@@ -31,6 +31,9 @@ pub struct Card {
     theme: Theme,
     inside: bool,
     hover: Option<usize>,
+    /// Just the name of a button and its keys.
+    tip: Option<String>,
+    width: f32,
 }
 
 pub fn register() -> Result<()> {
@@ -46,6 +49,7 @@ pub fn on_hover(app: &mut App, hwnd: HWND, hit: Hit) {
     let what = match hit {
         Hit::Tab(id) | Hit::TabClose(id) | Hit::TabSound(id) => Hit::Tab(id),
         Hit::Group(id) | Hit::GroupAdd(id) => Hit::Group(id),
+        hit if has_tip(hit) => hit,
         _ => Hit::None,
     };
     let open = app.card.as_ref().map_or(Hit::None, |c| c.what);
@@ -58,10 +62,12 @@ pub fn on_hover(app: &mut App, hwnd: HWND, hit: Hit) {
     if let Some(t) = app.card_timer.take() {
         cancel(t);
     }
-    if !app.settings.hover_cards {
+    if !app.settings.hover_cards && !has_tip(what) && app.card.is_none() {
         return;
     }
     let wait = match (what, open) {
+        // Moving on from a tab's card to a button mustn't flash its name.
+        _ if has_tip(what) != has_tip(open) && what != Hit::None => 550,
         (Hit::None, _) => 220,
         (_, Hit::None) => 550,
         _ => 90,
@@ -73,7 +79,9 @@ pub fn on_hover(app: &mut App, hwnd: HWND, hit: Hit) {
                 return;
             }
             a.close_card();
-            if what != Hit::None && a.popup.is_none() {
+            if a.popup.is_none() && has_tip(what) {
+                open_tip(a, hwnd, what);
+            } else if what != Hit::None && a.popup.is_none() && a.settings.hover_cards {
                 open_card(a, hwnd, what);
             }
         });
@@ -90,6 +98,36 @@ impl App {
                 let _ = DestroyWindow(c.hwnd);
             });
         }
+    }
+}
+
+/// Buttons with only a picture on them say what they do.
+fn has_tip(hit: Hit) -> bool {
+    matches!(hit, Hit::Back | Hit::Forward | Hit::Reload | Hit::Menu | Hit::Sidebar | Hit::Profile | Hit::Shield | Hit::Popups | Hit::Extensions | Hit::Split | Hit::Usage | Hit::Ask | Hit::Assistant(_) | Hit::NewTab | Hit::Minimize | Hit::Close)
+}
+
+fn open_tip(app: &mut App, owner: HWND, what: Hit) {
+    let Some(w) = app.windows.iter().find(|w| w.hwnd == owner) else { return };
+    let l = w.layout(&app.settings);
+    let (Some(r), Some((name, cmd))) = (l.rect_of(what), window::describe(app, w, what)) else { return };
+    // In the sidebar it's a line with its name on it.
+    if what == Hit::NewTab && r.w > 60.0 {
+        return;
+    }
+    let keys = cmd.map(crate::keys::label).unwrap_or_default();
+    let (a, b) = (app.gfx.measure(&name, Font::Small), if keys.is_empty() { 0.0 } else { app.gfx.measure(&keys, Font::Small) + 12.0 });
+    let (width, height) = ((a + b + 22.0).ceil(), 28.0);
+    let at = Rect::new((r.x + (r.w - width) / 2.0).min(l.size.w - width - 6.0).max(6.0), r.bottom() + 6.0, width, height);
+    let theme = w.theme.raised();
+    unsafe {
+        let px = at.to_px(l.dpi);
+        let mut p = POINT { x: px.left, y: px.top };
+        let _ = ClientToScreen(owner, &mut p);
+        // The window's title is what tests read.
+        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, CLASS, &crate::util::h(&name), WS_POPUP, p.x, p.y, px.right - px.left, px.bottom - px.top, Some(owner), None, None, None) else { return };
+        crate::popup::dress(hwnd, theme, theme.text.alpha(0.16));
+        app.card = Some(Card { hwnd, owner, what, title: name, lines: vec![], media: None, theme, inside: false, hover: None, tip: Some(keys), width });
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }
 
@@ -140,7 +178,7 @@ fn open_card(app: &mut App, owner: HWND, what: Hit) {
         let _ = ClientToScreen(owner, &mut p);
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!(""), WS_POPUP, p.x, p.y, px.right - px.left, px.bottom - px.top, Some(owner), None, None, None) else { return };
         crate::popup::dress(hwnd, theme, theme.text.alpha(0.16));
-        app.card = Some(Card { hwnd, owner, what, title, lines, media, theme, inside: false, hover: None });
+        app.card = Some(Card { hwnd, owner, what, title, lines, media, theme, inside: false, hover: None, tip: None, width: WIDTH });
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }
@@ -158,7 +196,13 @@ impl Card {
 
     fn paint(&self, c: &Canvas) {
         let t = self.theme;
-        c.fill(Rect::new(0.0, 0.0, WIDTH, 400.0), t.card);
+        c.fill(Rect::new(0.0, 0.0, self.width + 2.0, 400.0), t.card);
+        if let Some(keys) = &self.tip {
+            let r = Rect::new(11.0, 0.0, self.width - 22.0, 28.0);
+            c.text(&self.title, r, Font::Small, t.text, Align::Left);
+            c.text(keys, r, Font::Small, t.dim, Align::Right);
+            return;
+        }
         c.text(&self.title, Rect::new(14.0, 8.0, WIDTH - 28.0, 26.0), Font::Strong, t.text, Align::Left);
         for (i, line) in self.lines.iter().enumerate() {
             c.text(line, Rect::new(14.0, 34.0 + i as f32 * 20.0, WIDTH - 28.0, 20.0), Font::Small, t.dim, Align::Left);

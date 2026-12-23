@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod access;
 mod ai;
 mod app;
 mod budget;
@@ -35,6 +36,7 @@ use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -74,6 +76,11 @@ fn fail(text: &str) {
 }
 
 fn main() {
+    unsafe {
+        // Files Windows is asked for later come from its own folder too, not from where Frog lies.
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let _ = SetDllDirectoryW(w!(""));
+    }
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let Some(mode) = setup::wanted(&raw) {
         let quiet = raw.iter().any(|a| a == "--quiet");
@@ -155,7 +162,8 @@ fn start(name: &HSTRING, args: Args, dir: PathBuf) -> std::result::Result<(), St
 
 /// Passes the request to the running process. False if it doesn't answer.
 fn hand_over(name: &HSTRING, args: &Args) -> bool {
-    let text = if args.private { "--private" } else { args.url.as_deref().unwrap_or_default() };
+    let url = args.url.as_deref().unwrap_or_default();
+    let text = if args.private { format!("--private {url}") } else { url.to_string() };
     for _ in 0..40 {
         unsafe {
             if let Ok(hwnd) = FindWindowExW(Some(HWND_MESSAGE), None, dispatch::CLASS, name) {

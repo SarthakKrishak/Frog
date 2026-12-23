@@ -12,24 +12,34 @@ addEventListener('scroll', mark, { passive: true });
 addEventListener('resize', mark);
 mark();
 const set = (key, value) => send('set', { key, value });
+// A first click arms a button that can't be undone, and the second one does it.
+const armed = new WeakMap();
+function confirmed(b, question) {
+  if (armed.has(b)) { clearTimeout(armed.get(b).timer); b.textContent = armed.get(b).was; armed.delete(b); b.classList.remove('danger'); return true; }
+  armed.set(b, { was: b.textContent, timer: setTimeout(() => { b.textContent = armed.get(b)?.was ?? b.textContent; armed.delete(b); b.classList.remove('danger'); }, 4000) });
+  b.textContent = question;
+  b.classList.add('danger');
+  return false;
+}
 const typing = box => box.contains(document.activeElement) && document.activeElement.matches('input,textarea');
 
 function showProfiles({ settings: s, themes }) {
-  if (typing($('profiles'))) return;
+  if (typing($('profiles')) || $('profiles').querySelector('.danger')) return;
   const save = (id, more) => set('profiles', last.settings.profiles.map(p => p.id === id ? { ...p, ...more } : p));
   $('profiles').replaceChildren(...s.profiles.map((p, i) => {
     const name = make('input', { value: p.name, maxLength: 24, ariaLabel: 'Profile name' });
     name.onchange = () => { const v = name.value; name.blur(); save(p.id, { name: v }); };
-    const remove = make('button', { textContent: 'Remove', hidden: i === 0, title: 'Its tabs move to the first profile' });
-    remove.onclick = () => set('profiles', last.settings.profiles.filter(q => q.id !== p.id));
+    const remove = make('button', { textContent: 'Remove', hidden: i === 0, title: 'Its tabs move to the first profile. Its logins and extensions data are deleted.' });
+    remove.onclick = () => confirmed(remove, 'Delete its logins too?') && set('profiles', last.settings.profiles.filter(q => q.id !== p.id));
     return make('div', { className: 'row' }, name, make('div', { className: 'themes' }, ...swatches(themes, p.theme, theme => save(p.id, { theme }))), remove);
   }));
 }
 $('add-profile').onclick = () => {
   const { profiles } = last.settings;
   let n = 2;
-  while (profiles.some(p => p.id === `p${n}`)) n++;
-  set('profiles', [...profiles, { id: `p${n}`, name: `Profile ${n}`, theme: last.themes[(profiles.length * 3) % last.themes.length].key }]);
+  while (profiles.some(p => p.name === `Profile ${n}`)) n++;
+  // Never the name of an earlier one, whose logins might still be there.
+  set('profiles', [...profiles, { id: `p${Date.now().toString(16)}`, name: `Profile ${n}`, theme: last.themes[(profiles.length * 3) % last.themes.length].key }]);
 };
 
 
@@ -47,7 +57,7 @@ function showShortcuts({ actions }) {
     return make('div', { className: 'row slim' }, make('div', {}, a.name, ...(clash ? [make('span', { className: 'clash', textContent: 'Also used elsewhere' })] : [])), make('div', { className: 'buttons' }, reset, b));
   }));
 }
-const NAMES = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', Space: 'Space', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`' };
+const NAMES = { Minus: '-', Equal: '=', Enter: 'Enter', NumpadEnter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', Space: 'Space', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`' };
 addEventListener('keydown', e => {
   if (!recording) return;
   e.preventDefault();
@@ -58,8 +68,12 @@ addEventListener('keydown', e => {
   if (plain && e.code === 'Escape') { recording = null; return showShortcuts(last); }
   if (plain && e.code === 'Backspace') keys = '';
   else {
-    const name = NAMES[e.code] || e.code.replace(/^(Key|Digit)/, '');
+    const name = NAMES[e.code] || e.code.replace(/^(Key|Digit)/, '').replace(/^Numpad(\d)$/, 'Num$1');
     if (plain && !/^F\d+$/.test(name)) return;
+    if (!/^([A-Z0-9]|F\d+|Num\d|Tab|Home|End|Page(Up|Down))$/.test(name) && !Object.values(NAMES).includes(name)) {
+      recording.button.textContent = "Can't use that key";
+      return;
+    }
     keys = `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${name}`;
   }
   recording = null;
@@ -83,6 +97,12 @@ on.state = state => {
     b.onclick = () => set('unshielded_sites', s.unshielded_sites.filter(x => x !== name));
     return make('li', {}, make('span', { textContent: name }), b);
   }));
+  $('popups-row').hidden = !s.popup_sites.length;
+  $('popups').replaceChildren(...s.popup_sites.map(name => {
+    const b = make('button', { textContent: 'Remove' });
+    b.onclick = () => set('popup_sites', s.popup_sites.filter(x => x !== name));
+    return make('li', {}, make('span', { textContent: name }), b);
+  }));
   $('sites-note').textContent = s.sites.length ? `Showing ${s.sites.length} sites you chose.` : 'Showing the sites you visit most.';
   $('sites-reset').hidden = !s.sites.length;
   $('imports').replaceChildren(...importButtons(state));
@@ -102,22 +122,16 @@ on.state = state => {
   $('about').textContent = `Frog ${state.version}, on Chromium ${state.engine}`;
   mark();
 };
-on.cleared = () => { $('clear-note').textContent = 'Cleared.'; };
+on.cleared = ({ failed }) => { $('clear-note').textContent = failed ? "Part of it couldn't be cleared. Restart Frog and try again." : 'Cleared, in every profile.'; $('clear').disabled = false; };
 
 $('update').onclick = () => send('update-lists');
 $('usage').onclick = () => send('usage');
 $('ask').onclick = () => send('ask');
 $('default').onclick = () => send('default-browser');
 $('sites-reset').onclick = () => set('sites', []);
-// The first click arms the button and the second one clears.
-let armed;
 $('clear').onclick = ({ target: b }) => {
-  clearTimeout(armed);
-  if (b.classList.toggle('danger')) {
-    b.textContent = 'Click again to clear';
-    armed = setTimeout(() => { b.classList.remove('danger'); b.textContent = 'Clear everything…'; }, 4000);
-  } else {
-    b.textContent = 'Clear everything…';
-    send('clear-data');
-  }
+  if (!confirmed(b, 'Click again to clear')) return;
+  b.disabled = true;
+  $('clear-note').textContent = 'Clearing…';
+  send('clear-data');
 };

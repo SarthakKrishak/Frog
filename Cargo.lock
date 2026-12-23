@@ -205,7 +205,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "frog"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "adblock",
  "aws-lc-rs",
@@ -216,6 +216,7 @@ dependencies = [
  "serde_json",
  "webview2-com",
  "windows",
+ "windows-core",
  "windows-numerics",
  "winresource",
 ]

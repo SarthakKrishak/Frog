@@ -14,6 +14,7 @@ const root = resolve(import.meta.dirname, '..'), site = join(root, 'site');
 const FRAMES = 16;
 writeFileSync(join(site, 'img/hop.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FRAMES * 200} 172">${Array.from({ length: FRAMES }, (_, i) => `<svg x="${i * 200}" width="200" height="172" viewBox="0 -32 200 172">${frog(i / FRAMES)}</svg>`).join('')}</svg>`);
 copyFileSync(join(root, 'assets/logo.svg'), join(site, 'img/logo.svg'));
+copyFileSync(join(root, 'assets/frog.ico'), join(site, 'favicon.ico'));
 
 let download = 'FrogSetup.exe';
 const offer = (version, bytes, sha) => {
@@ -55,9 +56,13 @@ for (const name of readdirSync(site).filter(f => f.endsWith('.html'))) {
 }
 
 if (process.argv.includes('--serve')) {
-  const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.exe': 'application/octet-stream' };
+  const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.xml': 'application/xml', '.exe': 'application/octet-stream' };
+  // With the headers and short addresses Vercel gives it.
+  const { headers } = JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8'));
   createServer((req, res) => {
-    const file = resolve(join(site, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html')));
+    for (const { key, value } of headers[0].headers) res.setHeader(key, value);
+    let file = resolve(join(site, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html')));
+    if (!extname(file) && existsSync(`${file}.html`)) file += '.html';
     if (!file.startsWith(site + sep) || !existsSync(file)) { res.writeHead(404, { 'content-type': types['.html'] }); return res.end(readFileSync(join(site, '404.html'))); }
     res.writeHead(200, { 'content-type': types[extname(file)] ?? 'text/plain' });
     res.end(readFileSync(file));

@@ -1,5 +1,5 @@
 # Drives a running Frog for testing, without touching the real mouse or keyboard.
-# Usage: drive.ps1 "<step>" ...   steps: shot FILE | click X Y | rclick X Y | move X Y | key VK [mods] | type TEXT | wait MS | size W H | list
+# Usage: drive.ps1 "<step>" ...   steps: shot FILE | click X Y | rclick X Y | move X Y | key VK [mods] | type TEXT | wait MS | size W H | close [TITLE*] | list
 # Coordinates are window client pixels. Steps act on the popup when prefixed with "p:", on the update toast with "t:".
 param([Parameter(Mandatory, Position = 0, ValueFromRemainingArguments)][string[]]$Steps, [Parameter()][int]$ProcessId = 0)
 Add-Type -ReferencedAssemblies System.Drawing @'
@@ -53,7 +53,7 @@ foreach ($s in $Steps) {
     'rclick' { [void][D]::PostMessage($target, 0x205, [IntPtr]0, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 150 }
     'key' { $k = if ($popup) { $e = [D]::Edit($popup); if ($e -ne [IntPtr]::Zero) { $e } else { $popup } } else { $main }; [void][D]::PostMessage($k, 0x100, [IntPtr][int]$a[1], [IntPtr]0); Start-Sleep -Milliseconds 150 }
     'type' { $e = [D]::Edit($popup); foreach ($c in $s.Substring(5).ToCharArray()) { [void][D]::PostMessage($e, 0x102, [IntPtr][int]$c, [IntPtr]0); Start-Sleep -Milliseconds 15 }; Start-Sleep -Milliseconds 200 }
-    'close' { [void][D]::PostMessage($main, 0x10, [IntPtr]0, [IntPtr]0) }
+    'close' { if ($a[1]) { $target = [D]::Find('FrogWindow', $ProcessId) | Where-Object { [D]::Txt($_) -like $a[1] } | Select-Object -First 1 }; if ($target) { [void][D]::PostMessage($target, 0x10, [IntPtr]0, [IntPtr]0) } }
     'list' { foreach ($h in ([D]::Find('FrogWindow', $ProcessId) + [D]::Find('FrogPopup', $ProcessId) + [D]::Find('FrogToast', $ProcessId))) { "$([D]::Cls($h)) '$([D]::Txt($h))' $([D]::Rect($h))" } }
   }
 }

@@ -42,6 +42,8 @@ const TILE_H: f32 = 42.0;
 const HEAD: f32 = 34.0;
 const CAPTION_W: f32 = 44.0;
 const CHAT_W: f32 = 380.0;
+/// Below this width a window has no room for the sidebar next to a page.
+const NARROW: f32 = 640.0;
 
 pub mod glyph {
     pub const BACK: &str = "\u{E72B}";
@@ -50,6 +52,7 @@ pub mod glyph {
     pub const STOP: &str = "\u{E711}";
     pub const ADD: &str = "\u{E710}";
     pub const DOWN: &str = "\u{E70D}";
+    pub const UP: &str = "\u{E70E}";
     pub const SHIELD: &str = "\u{EA18}";
     pub const SEARCH: &str = "\u{E721}";
     pub const SETTINGS: &str = "\u{E713}";
@@ -119,6 +122,8 @@ pub enum Hit {
     Split,
     /// "Add to Frog" on a Web Store page.
     GetExtension,
+    /// The page tried to open windows by itself.
+    Popups,
     Usage,
     Ask,
     Minimize,
@@ -151,6 +156,10 @@ pub struct Browser {
     /// The keyboard is in the assistant's panel.
     pub in_chat: bool,
     pub minimized: bool,
+    /// The user knows what closing it loses, or nothing is.
+    pub closing: bool,
+    /// The sidebar was asked for although the window is too narrow to have it all the time.
+    pub sidebar_anyway: bool,
     /// Where it was when it closed.
     pub placement: Option<(Option<[i32; 4]>, bool)>,
     pub fullscreen: Option<WINDOWPLACEMENT>,
@@ -209,6 +218,7 @@ pub struct Layout {
     reload: Rect,
     pub address: Rect,
     pub shield: Rect,
+    pub popups: Rect,
     pub extensions: Rect,
     pub split: Rect,
     get_extension: Rect,
@@ -237,6 +247,8 @@ impl Browser {
             chat_open: false,
             in_chat: false,
             minimized: false,
+            closing: false,
+            sidebar_anyway: false,
             placement: None,
             fullscreen: None,
             theme,
@@ -380,6 +392,14 @@ impl Browser {
         rows
     }
 
+    pub fn is_narrow(&self) -> bool {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+            (rc.right as f32) * 96.0 / (GetDpiForWindow(self.hwnd).max(96) as f32) < NARROW
+        }
+    }
+
     pub fn layout(&self, s: &Settings) -> Layout {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
         let mut rc = RECT::default();
@@ -396,7 +416,7 @@ impl Browser {
         let mut l = Layout {
             dpi, size, sidebar: zero, strip: zero, card: size, bar: zero, page: size, panes: vec![], tiles: vec![], list: zero,
             tabs: vec![], groups: vec![], new_tab: zero, list_len: 0.0, profile: zero, menu: zero, toggle: zero, back: zero, forward: zero,
-            reload: zero, address: zero, shield: zero, extensions: zero, split: zero, get_extension: zero, usage: zero, ask: zero, chat: zero, caption: [zero; 3],
+            reload: zero, address: zero, shield: zero, popups: zero, extensions: zero, split: zero, get_extension: zero, usage: zero, ask: zero, chat: zero, caption: [zero; 3],
             start_box: zero, sites: vec![], assistants: vec![],
         };
         if self.fullscreen.is_some() {
@@ -406,8 +426,8 @@ impl Browser {
         // Maximized, the card touches the screen edge so the close button is easy to hit.
         let gap = if maximized { 0.0 } else { GAP };
         let top = s.tabs_on_top;
-        let open = s.sidebar_open && !top;
-        let side = if open { s.sidebar_width.min(size.w * 0.5) } else { gap };
+        let open = !top && if size.w < NARROW { self.sidebar_anyway } else { s.sidebar_open };
+        let side = if open { s.sidebar_width.min(if size.w < NARROW { 200.0 } else { size.w * 0.5 }) } else { gap };
         let above = if top { STRIP } else { gap };
         l.card = Rect::new(side, above, (size.w - side - gap).max(0.0), (size.h - above - gap).max(0.0));
         l.bar = Rect::new(l.card.x, l.card.y, l.card.w, BAR);
@@ -481,14 +501,17 @@ impl Browser {
             l.profile = Rect::new(8.0, 7.0, 54.0 + name, 30.0);
             l.menu = Rect::new(l.profile.right() + 2.0, 8.0, 28.0, 28.0);
             let mut x = l.menu.right() + 8.0;
+            let end = l.caption[0].x - 44.0;
+            // Many pinned tabs move closer together, and leave room for one that isn't.
+            let pinned = self.visible().filter(|t| t.pinned).count().max(1) as f32;
+            let each = ((end - x - 70.0) / pinned).clamp(4.0, 34.0);
             for t in self.visible().filter(|t| t.pinned) {
-                l.tiles.push((t.id, Rect::new(x, 7.0, 34.0, 30.0)));
-                x += 34.0;
+                l.tiles.push((t.id, Rect::new(x, 7.0, each, 30.0)));
+                x += each;
             }
             if !l.tiles.is_empty() {
                 x += 10.0;
             }
-            let end = l.caption[0].x - 44.0;
             l.list = Rect::new(x, 0.0, (end - x).max(0.0), STRIP - 4.0);
             let rows = self.rows();
             let heads: f32 = rows.iter().map(|r| if let Row::Group(g) = r { 46.0 + name_w(group_name(g), 120.0) } else { 0.0 }).sum();
@@ -541,34 +564,71 @@ impl Browser {
             l.menu = btn(x + 30.0);
             x += 66.0;
         }
-        l.back = btn(x);
-        l.forward = btn(x + 32.0);
-        l.reload = btn(x + 64.0);
-        let left = x + 102.0;
         let mut r = if top { b.right() - 8.0 } else { l.caption[0].x - 8.0 };
-        let narrow = l.card.w < 640.0;
-        let usage_w = if narrow { 32.0 } else { 80.0 };
-        l.usage = Rect::new(r - usage_w, b.y + 6.0, usage_w, 30.0);
-        r = l.usage.x - 6.0;
+        let narrow = l.card.w < NARROW;
+        let tab = self.active_tab().filter(|t| !t.is_blank());
         // Says what it's hearing while someone talks to it.
         let ask_w = if narrow { 32.0 } else { VOICE.with_borrow(|v| if v.is_empty() { 64.0 } else { (46.0 + 7.0 * v.chars().count() as f32).clamp(64.0, 250.0) }) };
-        l.ask = Rect::new(r - ask_w, b.y + 6.0, ask_w, 30.0);
-        r = l.ask.x - 4.0;
-        let tab = self.active_tab().filter(|t| !t.is_blank());
-        if !narrow {
-            l.split = btn(r - 30.0);
-            l.extensions = btn(r - 60.0);
-            r = l.extensions.x - 2.0;
-        }
-        if let Some(t) = tab {
-            let n = t.shared.blocked.get();
-            let w = if n == 0 { 32.0 } else { 34.0 + 7.5 * count_label(n).len() as f32 };
-            l.shield = Rect::new(r - w, b.y + 6.0, w, 30.0);
-            r = l.shield.x - 4.0;
-            if crate::ext::store_id(&t.url).is_some() {
-                l.get_extension = Rect::new(r - 104.0, b.y + 6.0, 104.0, 29.0);
-                r = l.get_extension.x - 6.0;
+        let shield_w = tab.map_or(0.0, |t| match t.shared.blocked.get() {
+            0 => 32.0,
+            n => 34.0 + 7.5 * count_label(n).len() as f32,
+        });
+        let popups_w = if tab.is_some_and(|t| !t.shared.popups.borrow().is_empty()) { 32.0 } else { 0.0 };
+        let store_w = if tab.is_some_and(|t| crate::ext::store_id(&t.url).is_some()) { 104.0 } else { 0.0 };
+        // How wide each is with the gap after it, in the order they go when there isn't room for all.
+        const SPLIT: usize = 0;
+        const EXT: usize = 1;
+        const USAGE: usize = 2;
+        const FORWARD: usize = 3;
+        const ASK: usize = 4;
+        const SHIELD: usize = 5;
+        const RELOAD: usize = 6;
+        const BACK: usize = 7;
+        const POPUPS: usize = 8;
+        const STORE: usize = 9;
+        let gap_after = |w: f32, gap: f32| if w > 0.0 { w + gap } else { 0.0 };
+        let mut wide = [
+            if narrow { 0.0 } else { 30.0 },
+            if narrow { 0.0 } else { 32.0 },
+            if narrow { 38.0 } else { 86.0 },
+            32.0,
+            ask_w + 4.0,
+            gap_after(shield_w, 4.0),
+            32.0,
+            32.0,
+            gap_after(popups_w, 2.0),
+            gap_after(store_w, 6.0),
+        ];
+        let room = r - x - 6.0 - if tab.is_some() { 110.0 } else { 0.0 };
+        for i in 0..wide.len() {
+            if wide.iter().sum::<f32>() <= room {
+                break;
             }
+            wide[i] = 0.0;
+        }
+        for (i, slot) in [(BACK, &mut l.back), (FORWARD, &mut l.forward), (RELOAD, &mut l.reload)] {
+            if wide[i] > 0.0 {
+                *slot = btn(x);
+                x += 32.0;
+            }
+        }
+        let left = x + 6.0;
+        for (i, slot, gap) in [
+            (USAGE, &mut l.usage, 6.0),
+            (ASK, &mut l.ask, 4.0),
+            (SPLIT, &mut l.split, 0.0),
+            (EXT, &mut l.extensions, 2.0),
+            (POPUPS, &mut l.popups, 2.0),
+            (SHIELD, &mut l.shield, 4.0),
+            (STORE, &mut l.get_extension, 6.0),
+        ] {
+            if wide[i] > 0.0 {
+                let w = wide[i] - gap;
+                *slot = Rect::new(r - w, b.y + 6.0, w, 30.0);
+                r -= wide[i];
+            }
+        }
+        if tab.is_some() {
             l.address = Rect::new(left, b.y + 6.0, (r - left).max(0.0), 30.0);
         }
 
@@ -648,7 +708,7 @@ impl Browser {
         for (r, hit) in [
             (&l.profile, Hit::Profile), (&l.toggle, Hit::Sidebar), (&l.menu, Hit::Menu), (&l.back, Hit::Back), (&l.forward, Hit::Forward),
             (&l.reload, Hit::Reload), (&l.usage, Hit::Usage), (&l.ask, Hit::Ask), (&l.shield, Hit::Shield), (&l.extensions, Hit::Extensions), (&l.split, Hit::Split),
-            (&l.get_extension, Hit::GetExtension),
+            (&l.get_extension, Hit::GetExtension), (&l.popups, Hit::Popups),
         ] {
             if on(r) {
                 return hit;
@@ -738,8 +798,21 @@ impl Layout {
         match what {
             Hit::Tab(id) => self.tiles.iter().chain(&self.tabs).find(|t| t.0 == id).map(|t| t.1),
             Hit::Group(id) => self.groups.iter().find(|g| g.0 == id).map(|g| g.2),
+            Hit::Address => Some(self.address),
+            Hit::Back => Some(self.back),
+            Hit::Forward => Some(self.forward),
+            Hit::Reload => Some(self.reload),
+            Hit::Shield => Some(self.shield),
+            Hit::Popups => Some(self.popups),
+            Hit::Extensions => Some(self.extensions),
+            Hit::Split => Some(self.split),
+            Hit::GetExtension => Some(self.get_extension),
+            Hit::Usage => Some(self.usage),
+            Hit::Ask => Some(self.ask),
+            Hit::NewTab | Hit::Profile | Hit::Menu | Hit::Sidebar | Hit::Minimize | Hit::Maximize | Hit::Close | Hit::StartBox | Hit::Site(_) | Hit::Assistant(_) => self.lit(what),
             _ => None,
         }
+        .filter(|r| r.w > 0.0)
     }
 }
 
@@ -769,7 +842,8 @@ fn retry_rect(page: Rect) -> Rect {
 }
 
 fn hop_rect(page: Rect) -> Rect {
-    Rect::new(page.x + page.w / 2.0 - 75.0, page.y + page.h * 0.42 - 64.0, 150.0, 129.0)
+    let w = (page.w - 8.0).clamp(20.0, 150.0);
+    Rect::new(page.x + (page.w - w) / 2.0, page.y + page.h * 0.42 - w * 0.43, w, w * 0.86)
 }
 
 fn head_close(h: Rect) -> Rect {
@@ -942,6 +1016,8 @@ pub fn request_close(hwnd: HWND) {
 thread_local! {
     /// The user is dragging a window or its edge.
     static MOVING: Cell<bool> = const { Cell::new(false) };
+    /// Something else is moving it, such as the keyboard, and the page will hear about it in a moment.
+    static SETTLING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn is_moving() -> bool {
@@ -1000,6 +1076,8 @@ pub fn relayout(app: &mut App, hwnd: HWND) {
     VOICE.set(if app.voice.is_listening() { "Listening…".into() } else { app.voice.heard.clone() });
     let settings = app.settings.clone();
     let Some(w) = app.win(hwnd) else { return };
+    // Asked for in a narrow window. It's there by itself again when there's room.
+    w.sidebar_anyway &= w.is_narrow();
     let mut l = w.layout(&settings);
     // Keep the scroll position in range, and the active tab in view when it changes.
     let across = l.strip.w > 0.0;
@@ -1065,6 +1143,7 @@ pub fn relayout(app: &mut App, hwnd: HWND) {
     keep_pond(app, hwnd, &l);
     crate::peek::place(app, hwnd);
     crate::update::place(app, hwnd);
+    crate::access::changed(hwnd);
     repaint(hwnd);
 }
 
@@ -1454,10 +1533,16 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
         button(c, l.menu, glyph::MORE, w.look(Hit::Menu), true, t);
     }
     let live = tab.is_some_and(|t| !t.is_blank());
-    button(c, l.back, glyph::BACK, w.look(Hit::Back), tab.is_some_and(|t| t.can_back), t);
-    button(c, l.forward, glyph::FORWARD, w.look(Hit::Forward), tab.is_some_and(|t| t.can_forward), t);
     let loading = tab.is_some_and(|t| t.loading);
-    button(c, l.reload, if loading { glyph::STOP } else { glyph::RELOAD }, w.look(Hit::Reload), live, t);
+    for (r, sign, hit, on) in [
+        (l.back, glyph::BACK, Hit::Back, tab.is_some_and(|t| t.can_back)),
+        (l.forward, glyph::FORWARD, Hit::Forward, tab.is_some_and(|t| t.can_forward)),
+        (l.reload, if loading { glyph::STOP } else { glyph::RELOAD }, Hit::Reload, live),
+    ] {
+        if r.w > 0.0 {
+            button(c, r, sign, w.look(hit), on, t);
+        }
+    }
 
     if let Some(tab) = tab.filter(|_| live) {
         // "Group / site / Page title", with the site always strongest.
@@ -1478,7 +1563,10 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
         if tab.url.starts_with("http://") {
             c.icon(glyph::WARNING, Rect::new(x, l.address.y, 16.0, l.address.h), t.text);
             x += 22.0;
-            put("Not secure   ", Font::Strong, t.text, &mut x);
+            // In a small window the site's name needs the room more than the words do.
+            if l.address.w > 260.0 {
+                put("Not secure   ", Font::Strong, t.text, &mut x);
+            }
         }
         let site = if tab.url.starts_with("frog:") { "Frog" } else { short_host(&tab.url) };
         let title = if tab.title.is_empty() || tab.title == site { "" } else { tab.title.as_str() };
@@ -1495,8 +1583,10 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
             c.round(l.shield, 8.0, t.hover);
         }
         let icon = Rect::new(l.shield.x + 1.0, l.shield.y, 30.0, 30.0);
-        c.icon(glyph::SHIELD, icon, if on { t.dim } else { t.text.alpha(0.24) });
-        if n > 0 {
+        if l.shield.w > 0.0 {
+            c.icon(glyph::SHIELD, icon, if on { t.dim } else { t.text.alpha(0.24) });
+        }
+        if n > 0 && l.shield.w > 0.0 {
             c.text(&count_label(n), Rect::new(icon.right() - 3.0, icon.y, l.shield.right() - icon.right(), 30.0), Font::Small, t.dim, Align::Left);
         }
         if l.get_extension.w > 0.0 {
@@ -1513,13 +1603,20 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
         c.outline(Rect::new(r.x, r.y, 7.5, r.h), 2.5, t.dim);
         c.outline(Rect::new(r.right() - 7.5, r.y, 7.5, r.h), 2.5, t.dim);
     }
+    if l.popups.w > 0.0 {
+        let (back, ink) = t.warning();
+        c.round(l.popups, 8.0, if w.hover == Hit::Popups { ink.alpha(0.3) } else { back });
+        c.icon(glyph::POP_OUT, l.popups, ink);
+    }
     // Turns amber when something in Frog is working the computer hard.
-    let alert = app.usage.is_flagged();
-    let (back, ink) = if alert { t.warning() } else { (t.hover, t.text) };
-    c.round(l.usage, 9.0, if w.hover == Hit::Usage && !alert { t.text.alpha(0.13) } else { back });
-    c.icon(glyph::USAGE, Rect::new(l.usage.x + 1.0, l.usage.y, 30.0, 30.0), if alert { ink } else { t.dim });
-    if l.usage.w > 40.0 {
-        c.text("Usage", Rect::new(l.usage.x + 31.0, l.usage.y, 46.0, 30.0), Font::Body, ink, Align::Left);
+    if l.usage.w > 0.0 {
+        let alert = app.usage.is_flagged();
+        let (back, ink) = if alert { t.warning() } else { (t.hover, t.text) };
+        c.round(l.usage, 9.0, if w.hover == Hit::Usage && !alert { t.text.alpha(0.13) } else { back });
+        c.icon(glyph::USAGE, Rect::new(l.usage.x + 1.0, l.usage.y, 30.0, 30.0), if alert { ink } else { t.dim });
+        if l.usage.w > 40.0 {
+            c.text("Usage", Rect::new(l.usage.x + 31.0, l.usage.y, 46.0, 30.0), Font::Body, ink, Align::Left);
+        }
     }
 
     let live = app.voice.is_listening();
@@ -1530,8 +1627,10 @@ fn paint_toolbar(app: &App, w: &Browser, l: &Layout, t: Theme, c: &Canvas) {
         _ if w.chat_open => t.accent.alpha(0.2),
         _ => t.hover,
     };
-    c.round(l.ask, 9.0, ask);
-    c.icon(if live { glyph::MIC } else { glyph::CHAT }, Rect::new(l.ask.x + 1.0, l.ask.y, 30.0, 30.0), if live { t.text } else { t.dim });
+    if l.ask.w > 0.0 {
+        c.round(l.ask, 9.0, ask);
+        c.icon(if live { glyph::MIC } else { glyph::CHAT }, Rect::new(l.ask.x + 1.0, l.ask.y, 30.0, 30.0), if live { t.text } else { t.dim });
+    }
     if l.ask.w > 40.0 {
         VOICE.with_borrow(|v| c.text(if v.is_empty() { "Ask" } else { v }, Rect::new(l.ask.x + 31.0, l.ask.y, l.ask.w - 37.0, 30.0), Font::Body, t.text, Align::Left));
     }
@@ -1626,7 +1725,7 @@ fn paint_start(app: &App, w: &Browser, page: Rect, l: &Layout, active: bool, c: 
     }
 
     let note = if w.private {
-        "History and cookies from this window are forgotten when you close it.".to_string()
+        "History and cookies are forgotten when you close your last private window.".to_string()
     } else {
         let mut parts = Vec::new();
         if app.settings.blocked_total > 0 {
@@ -1797,7 +1896,7 @@ fn on_release(app: &mut App, hwnd: HWND, x: f32, y: f32) {
         return;
     }
     let cmd = match hit {
-        Hit::TabClose(id) | Hit::HeadClose(id) => return app.close_tab(hwnd, id),
+        Hit::TabClose(id) | Hit::HeadClose(id) => return app.ask_close(hwnd, vec![id]),
         Hit::TabSound(id) => Cmd::OnTab(id, TabCmd::Mute),
         Hit::Group(id) => Cmd::OnGroup(id, GroupCmd::Toggle),
         Hit::GroupAdd(id) => Cmd::OnGroup(id, GroupCmd::NewTab),
@@ -1815,6 +1914,7 @@ fn on_release(app: &mut App, hwnd: HWND, x: f32, y: f32) {
         Hit::Split => Cmd::AddMenu,
         Hit::Usage => Cmd::Usage,
         Hit::Ask => Cmd::Chat,
+        Hit::Popups => Cmd::PopupMenu,
         Hit::Site(i) => Cmd::OpenSite(i),
         Hit::Assistant(i) => Cmd::Assistant(i),
         Hit::Minimize => {
@@ -1850,6 +1950,117 @@ pub fn press_ctrl(letter: u8) {
     }
 }
 
+/// What a part of the window is called, and the command whose keys go with it.
+pub fn describe(app: &App, w: &Browser, hit: Hit) -> Option<(String, Option<Cmd>)> {
+    let tab = w.active_tab();
+    let (name, cmd) = match hit {
+        Hit::Back => ("Back", Some(Cmd::Back)),
+        Hit::Forward => ("Forward", Some(Cmd::Forward)),
+        Hit::Reload if tab.is_some_and(|t| t.loading) => ("Stop loading", None),
+        Hit::Reload => ("Reload", Some(Cmd::Reload)),
+        Hit::NewTab => ("New tab", Some(Cmd::NewTab)),
+        Hit::Menu => ("Menu", Some(Cmd::Menu)),
+        Hit::Sidebar => ("Show or hide the sidebar", Some(Cmd::ToggleSidebar)),
+        Hit::Extensions => ("Extensions", None),
+        Hit::Split => ("Show pages side by side", Some(Cmd::AddMenu)),
+        Hit::Usage if app.usage.is_flagged() => ("Something is working this PC hard", Some(Cmd::Usage)),
+        Hit::Usage => ("What Frog uses of this PC", Some(Cmd::Usage)),
+        Hit::Ask => ("Ask Frog", Some(Cmd::Chat)),
+        Hit::GetExtension => ("Add to Frog", None),
+        Hit::Address => ("Address", Some(Cmd::Address)),
+        Hit::StartBox => ("Search or enter an address", Some(Cmd::Address)),
+        Hit::Minimize => ("Minimize", None),
+        Hit::Maximize => (if unsafe { IsZoomed(w.hwnd) }.as_bool() { "Restore" } else { "Maximize" }, None),
+        Hit::Close => ("Close", Some(Cmd::CloseWindow)),
+        Hit::Site(i) => return Some((app.sites.get(i)?.0.title.clone(), None)),
+        Hit::Assistant(i) => (ASSISTANTS.get(i)?.0, None),
+        Hit::Profile if w.private => ("Private window", None),
+        Hit::Profile => return Some((format!("Profile: {}", app.profile_of(&w.profile).map_or("", |p| &p.name)), Some(Cmd::NextProfile))),
+        Hit::Popups => {
+            let n = tab?.shared.popups.borrow().len();
+            return Some((if n == 1 { "1 pop-up blocked".into() } else { format!("{n} pop-ups blocked") }, None));
+        }
+        Hit::Shield => {
+            let t = tab?;
+            return Some((
+                match t.shared.blocked.get() {
+                    _ if !t.shared.shielded.get() => "Shield is off here".into(),
+                    0 => "Shield: nothing blocked".into(),
+                    n => format!("Shield: {n} blocked"),
+                },
+                Some(Cmd::ShieldPanel),
+            ));
+        }
+        _ => return None,
+    };
+    Some((name.into(), cmd))
+}
+
+/// Everything in the window that can be used, for screen readers.
+pub fn parts(app: &App, w: &Browser) -> Vec<crate::access::Part> {
+    use crate::access::{Kind, Part};
+    let l = w.layout(&app.settings);
+    let mut out = Vec::new();
+    let fixed = [
+        Hit::Profile, Hit::Menu, Hit::Sidebar, Hit::Back, Hit::Forward, Hit::Reload, Hit::Address, Hit::GetExtension, Hit::Shield, Hit::Popups, Hit::Extensions, Hit::Split,
+        Hit::Ask, Hit::Usage, Hit::Minimize, Hit::Maximize, Hit::Close, Hit::NewTab, Hit::StartBox,
+    ];
+    let blank = w.active_tab().is_some_and(|t| t.is_blank());
+    let button = |id: i32, hit: Hit| {
+        let rect = l.rect_of(hit)?;
+        let (mut name, cmd) = describe(app, w, hit)?;
+        if hit == Hit::Address {
+            let url = w.active_tab().map(|t| crate::util::without_login(&t.url)).unwrap_or_default();
+            name = format!("Address: {}{url}", if url.starts_with("http://") { "not secure, " } else { "" });
+        }
+        let enabled = match hit {
+            Hit::Back => w.active_tab().is_some_and(|t| t.can_back),
+            Hit::Forward => w.active_tab().is_some_and(|t| t.can_forward),
+            Hit::Reload => !blank,
+            _ => true,
+        };
+        Some(Part { id, name, kind: Kind::Button, rect, enabled, keys: cmd.map(crate::keys::label).unwrap_or_default(), hit, ..Default::default() })
+    };
+    let state = |t: &Tab| {
+        let more = [(t.pinned, "pinned"), (t.audible, "playing sound"), (t.muted, "muted"), (t.asleep || t.is_unloaded(), "asleep"), (t.crashed, "stopped working"), (t.loading, "loading")];
+        std::iter::once(t.label()).chain(more.iter().filter(|m| m.0).map(|m| m.1)).collect::<Vec<_>>().join(", ")
+    };
+    for (id, r) in l.tiles.iter().chain(&l.tabs) {
+        if let Some(t) = w.tabs.iter().find(|t| t.id == *id) {
+            out.push(Part { id: 1000 + *id as i32, name: state(t), kind: Kind::Tab, rect: *r, current: w.active == Some(*id), hit: Hit::Tab(*id), ..Default::default() });
+        }
+    }
+    for (id, _, r) in &l.groups {
+        if let Some(g) = w.groups.iter().find(|g| g.id == *id) {
+            out.push(Part { id: -1000 - *id as i32, name: format!("Group {}, {}", group_name(g), if g.collapsed { "folded" } else { "open" }), kind: Kind::Button, rect: *r, hit: Hit::Group(*id), ..Default::default() });
+        }
+    }
+    // As they're read.
+    out.sort_by(|a, b| (a.rect.y, a.rect.x).partial_cmp(&(b.rect.y, b.rect.x)).unwrap_or(std::cmp::Ordering::Equal));
+    out.extend(fixed.iter().enumerate().filter(|(_, h)| **h != Hit::StartBox || blank).filter_map(|(i, h)| button(1 + i as i32, *h)));
+    if blank {
+        out.extend((0..l.assistants.len()).filter_map(|i| button(100 + i as i32, Hit::Assistant(i))));
+        out.extend((0..l.sites.len()).filter_map(|i| button(200 + i as i32, Hit::Site(i))));
+    }
+    out
+}
+
+/// Does what a click on it does, for screen readers.
+pub fn press(app: &mut App, hwnd: HWND, hit: Hit) {
+    let Some(r) = app.win(hwnd).map(|w| w.hwnd).and_then(|_| app.windows.iter().find(|w| w.hwnd == hwnd)).and_then(|w| w.layout(&app.settings).rect_of(hit)) else { return };
+    match hit {
+        Hit::Tab(id) => app.activate(hwnd, id),
+        Hit::Address | Hit::StartBox => app.run(hwnd, Cmd::Address),
+        Hit::Maximize => toggle_maximized(hwnd),
+        _ => {
+            if let Some(w) = app.win(hwnd) {
+                w.pressed = hit;
+            }
+            on_release(app, hwnd, r.x + r.w / 2.0, r.y + r.h / 2.0);
+        }
+    }
+}
+
 fn toggle_maximized(hwnd: HWND) {
     later(move || unsafe {
         let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
@@ -1862,6 +2073,34 @@ fn frame_overhang(hwnd: HWND) -> i32 {
         let dpi = GetDpiForWindow(hwnd);
         GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
     }
+}
+
+/// A taskbar that hides itself comes up when the pointer reaches its edge of the screen, which
+/// it can't if a maximized window covers that edge.
+unsafe fn leave_edge(hwnd: HWND, r: &mut RECT) {
+    use windows::Win32::UI::Shell::*;
+    let mut bar = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+    if SHAppBarMessage(ABM_GETSTATE, &mut bar) as u32 & ABS_AUTOHIDE == 0 {
+        return;
+    }
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m);
+    for edge in [ABE_BOTTOM, ABE_TOP, ABE_LEFT, ABE_RIGHT] {
+        (bar.uEdge, bar.rc) = (edge, m.rcMonitor);
+        if SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut bar) != 0 {
+            match edge {
+                ABE_BOTTOM => r.bottom -= 1,
+                ABE_TOP => r.top += 1,
+                ABE_LEFT => r.left += 1,
+                _ => r.right -= 1,
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The mouse button came up, so losing the mouse is as it should be.
+    static LET_GO: Cell<bool> = const { Cell::new(false) };
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1877,6 +2116,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             let r = DefWindowProcW(hwnd, msg, wp, lp);
             params.rgrc[0].top = if IsZoomed(hwnd).as_bool() { top + frame_overhang(hwnd) } else { top };
+            if IsZoomed(hwnd).as_bool() {
+                leave_edge(hwnd, &mut params.rgrc[0]);
+            }
             r
         }
         WM_NCHITTEST => {
@@ -1916,7 +2158,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             toggle_maximized(hwnd);
             done
         }
-        WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
+        // Tests send moves without a real pointer there, which Windows sees as it leaving.
+        WM_MOUSELEAVE | WM_NCMOUSELEAVE if std::env::var_os("FROG_TEST_POINTER").is_none() => {
             app::try_with(|a| {
                 if let Some(w) = a.win(hwnd) {
                     w.tracking = false;
@@ -1936,8 +2179,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             app::try_with(|a| on_press(a, hwnd, x, y));
             done
         }
+        WM_CAPTURECHANGED => {
+            // Something else took the mouse in the middle of a press or drag, so there won't be an end to it.
+            if !LET_GO.get() {
+                app::try_with(|a| {
+                    if let Some(w) = a.win(hwnd).filter(|w| w.pressed != Hit::None) {
+                        (w.pressed, w.dragging, w.over_page, w.before_press) = (Hit::None, false, false, None);
+                        repaint(hwnd);
+                    }
+                });
+            }
+            done
+        }
+        WM_GETOBJECT => crate::access::provide(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
         WM_LBUTTONUP => {
+            LET_GO.set(true);
             let _ = ReleaseCapture();
+            LET_GO.set(false);
             let (x, y) = point(hwnd, lp);
             app::try_with(|a| on_release(a, hwnd, x, y));
             done
@@ -1945,7 +2203,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MBUTTONUP => {
             let (x, y) = point(hwnd, lp);
             app::try_with(|a| match hit_at(a, hwnd, x, y) {
-                Hit::Tab(id) | Hit::TabClose(id) | Hit::TabSound(id) => a.close_tab(hwnd, id),
+                Hit::Tab(id) | Hit::TabClose(id) | Hit::TabSound(id) => a.ask_close(hwnd, vec![id]),
                 _ => {}
             });
             done
@@ -2050,8 +2308,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOVE => {
             app::try_with(|a| {
                 // The page only needs to know where it ends up.
-                if !is_moving() {
-                    a.on_moved(hwnd);
+                if !is_moving() && !SETTLING.replace(true) {
+                    after(60, move || {
+                        SETTLING.set(false);
+                        app::try_with(|a| a.on_moved(hwnd));
+                    });
                 }
                 crate::peek::place(a, hwnd);
                 crate::update::place(a, hwnd);
@@ -2109,6 +2370,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_CLOSE => {
+            match app::try_with(|a| a.may_close(hwnd)) {
+                Some(true) => {}
+                Some(false) => return done,
+                None => {
+                    later(move || request_close(hwnd));
+                    return done;
+                }
+            }
             // Out of sight at once. Saving and closing its pages can take a moment.
             app::try_with(|a| {
                 if let Some(w) = a.win(hwnd) {
@@ -2217,6 +2486,45 @@ mod tests {
                     for b in &all[i + 1..] {
                         let apart = a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01 || a.bottom() <= b.y + 0.01 || b.bottom() <= a.y + 0.01;
                         assert!(apart, "top={top} n={n}: {a:?} overlaps {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn toolbars_fit_any_window() {
+        for top in [false, true] {
+            for (sidebar, anyway) in [(false, false), (true, false), (true, true)] {
+                for width in (480..1300).step_by(20) {
+                    for (url, blocked, popups) in [("", 0, false), ("https://a.test/", 1234, true), ("https://chromewebstore.google.com/detail/x/ddkjiahejlhfcafbddmgiahcphecmpfh", 3, false)] {
+                        let mut b = browser(&[(1, false, 1, 0), (2, false, 0, 0), (3, true, 0, 0), (4, true, 0, 0), (5, true, 0, 0), (6, true, 0, 0)]);
+                        b.tabs[0].url = url.into();
+                        b.tabs[0].shared.blocked.set(blocked);
+                        if popups {
+                            b.tabs[0].shared.popups.borrow_mut().push("https://b.test/".into());
+                        }
+                        b.tidy();
+                        b.active = Some(1);
+                        b.sidebar_anyway = anyway;
+                        let s = Settings { tabs_on_top: top, sidebar_open: sidebar, ..Default::default() }.sanitize();
+                        let l = b.layout_in(&s, Rect::new(0.0, 0.0, width as f32, 500.0), 96, false);
+                        let why = format!("{width} wide, top={top} sidebar={sidebar} anyway={anyway} {url}");
+                        let mut all = vec![l.profile, l.menu, l.toggle, l.back, l.forward, l.reload, l.address, l.shield, l.popups, l.get_extension, l.extensions, l.split, l.ask, l.usage];
+                        all.extend(l.caption.iter().chain(l.tiles.iter().map(|t| &t.1)));
+                        if top {
+                            all.push(l.new_tab);
+                        }
+                        all.retain(|r| r.w > 0.0);
+                        for (i, a) in all.iter().enumerate() {
+                            assert!(a.x >= 0.0 && a.right() <= width as f32 + 0.5, "{why}: {a:?}");
+                            for b in &all[i + 1..] {
+                                assert!(a.right() <= b.x + 0.5 || b.right() <= a.x + 0.5 || a.bottom() <= b.y + 0.5 || b.bottom() <= a.y + 0.5, "{why}: {a:?} overlaps {b:?}");
+                            }
+                        }
+                        assert!(l.menu.w > 0.0, "{why}: no menu");
+                        assert!(url.is_empty() || l.address.w > 80.0, "{why}: address is {} wide", l.address.w);
+                        assert!(!popups || l.popups.w > 0.0 || l.card.w < 400.0, "{why}: nothing says a pop-up was blocked");
                     }
                 }
             }
