@@ -355,7 +355,7 @@ fn suggest(app: &mut App, owner: HWND, text: &str, completed: Option<String>) ->
         out.push(Suggestion { pick: Pick::Run(a.cmd), icon: None, glyph: glyph::RIGHT, title: a.name.into(), detail: keys::label(a.cmd), hint: "Command" });
     }
     let saved: Vec<_> = if text.len() >= 2 { app.store.bookmarks(text, 3) } else { vec![] };
-    for (url, title, _) in saved {
+    for (url, title, ..) in saved {
         if !out.iter().any(|s| matches!(&s.pick, Pick::Open(u) if u.trim_end_matches('/') == url.trim_end_matches('/'))) {
             out.push(Suggestion {
                 icon: app.find_icon(crate::util::host_of(&url)),

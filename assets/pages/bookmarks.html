@@ -2,11 +2,19 @@
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Bookmarks</title>
-<link rel="icon" href="logo.svg"><link rel="stylesheet" href="page.css">
+<link rel="icon" href="logo.svg"><link rel="stylesheet" href="page.css"><link rel="stylesheet" href="pond.css">
 <body data-page="bookmarks">
-<h1>Bookmarks</h1>
-<input type="search" class="search" id="query" placeholder="Search your bookmarks" aria-label="Search your bookmarks" autofocus>
+<header id="pond">
+  <h1>Bookmarks</h1>
+  <input type="search" class="search" id="query" placeholder="Search your bookmarks" aria-label="Search your bookmarks" autofocus>
+  <div id="pads" role="tablist" aria-label="Folders"></div>
+  <i id="frog" aria-hidden="true"><b></b></i>
+</header>
+<section id="shore">
+  <div><h2 id="name"></h2><p class="note" id="count"></p></div>
+  <div class="buttons"><button id="rename">Rename</button><button id="surprise" title="Opens one you may have forgotten">Hop somewhere</button></div>
+</section>
 <main id="list"></main>
-<script src="page.js"></script><script src="lists.js"></script>
+<script src="page.js"></script><script src="pond.js"></script>
 </body>
 </html>

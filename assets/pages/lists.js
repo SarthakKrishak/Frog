@@ -1,5 +1,5 @@
 'use strict';
-// History, bookmarks, notes and extensions: one list each.
+// History, notes and extensions: one list each.
 const page = document.body.dataset.page;
 const empty = text => make('div', { className: 'empty' }, make('img', { src: 'logo.svg', alt: '' }), make('p', { textContent: text }));
 const box = rows => make('div', { className: 'box' }, ...rows);
@@ -43,33 +43,16 @@ on.closed = ({ tabs }) => {
     return make('div', { className: 'visit' }, a);
   }));
 };
-on.bookmarks = ({ query, all }) => {
-  if (query !== $('query').value.trim()) return;
-  const out = [];
-  let folder = '', rows = [];
-  for (const [url, title, where] of all) {
-    if (where !== folder) {
-      if (rows.length) out.push(box(rows));
-      rows = [];
-      out.push(make('h2', { textContent: folder = where }));
-    }
-    const row = make('div', { className: 'visit' }, link(url, title, site(url)));
-    row.append(removeButton(() => row, () => send('unbookmark', { url })));
-    rows.push(row);
-  }
-  if (rows.length) out.push(box(rows));
-  $('list').replaceChildren(...(out.length ? out : [empty(query ? 'No bookmarks match.' : 'Press Ctrl+Shift+D on a page to keep it here.')]));
-};
 on.notes = ({ all }) => {
   $('list').replaceChildren(all.length ? box(all.map(([id, title, at]) => make('div', { className: 'visit' }, link(`frog://note/${id}`, title, ago(at))))) : empty('Nothing written yet.'));
 };
 
-if (page === 'history' || page === 'bookmarks') {
-  const search = () => send(page, { query: $('query').value.trim() });
+if (page === 'history') {
+  const search = () => send('history', { query: $('query').value.trim() });
   let timer;
   $('query').oninput = () => { clearTimeout(timer); timer = setTimeout(search, 120); };
   search();
-  if (page === 'history') send('closed');
+  send('closed');
   on.state = search;
 } else if (page === 'notes') {
   send('notes');

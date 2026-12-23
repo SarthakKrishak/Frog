@@ -229,6 +229,14 @@ impl Web {
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
                     let url = args.Request().map(|r| read_pwstr(|p| r.Uri(p)))?;
+                    if let Some(host) = pages::icon_host(&url) {
+                        let png = app::try_with(|a| a.store.icon(host)).flatten();
+                        let response = match &png {
+                            Some(png) => env.CreateWebResourceResponse(stream(png).as_ref(), 200, &h("OK"), &h("Content-Type: image/png"))?,
+                            None => env.CreateWebResourceResponse(None, 404, &h("Not Found"), &h(""))?,
+                        };
+                        return args.SetResponse(&response);
+                    }
                     let response = match pages::content(&url) {
                         Some((mime, body)) => env.CreateWebResourceResponse(
                             stream(body).as_ref(),

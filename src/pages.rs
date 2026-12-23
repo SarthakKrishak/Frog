@@ -24,6 +24,8 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
     let (page, file) = path.split_once('/').unwrap_or((path, ""));
     Some(match file {
         "page.css" => ("text/css; charset=utf-8", include_bytes!("../assets/pages/page.css")),
+        "pond.css" => ("text/css; charset=utf-8", include_bytes!("../assets/pages/pond.css")),
+        "pond.js" => (JS, include_bytes!("../assets/pages/pond.js")),
         "page.js" => (JS, include_bytes!("../assets/pages/page.js")),
         "settings.js" => (JS, include_bytes!("../assets/pages/settings.js")),
         "lists.js" => (JS, include_bytes!("../assets/pages/lists.js")),
@@ -44,6 +46,11 @@ pub fn content(url: &str) -> Option<(&'static str, &'static [u8])> {
             _ => return None,
         },
     })
+}
+
+/// The host whose icon `url` asks for, as in `frog://bookmarks/icon/example.com`.
+pub fn icon_host(url: &str) -> Option<&str> {
+    url.strip_prefix("frog://")?.split_once("/icon/").map(|p| p.1).filter(|h| !h.is_empty() && !h.contains(['/', '?', '#']))
 }
 
 pub fn state(app: &mut App) -> String {
@@ -99,6 +106,8 @@ pub fn on_message(app: &mut App, hwnd: HWND, id: TabId, text: &str) {
         "reopen" => return app.reopen(hwnd, msg["id"].as_i64()),
         "forget" => return app.store.forget(&arg("url")),
         "bookmarks" => json!({ "type": "bookmarks", "query": arg("query"), "all": app.store.bookmarks(&arg("query"), 2000) }).to_string(),
+        "move-bookmark" => return app.store.move_bookmark(&arg("url"), arg("folder").trim()),
+        "rename-folder" => return app.store.rename_folder(&arg("from"), arg("to").trim()),
         "unbookmark" => {
             if app.store.is_bookmarked(&arg("url")) {
                 app.store.toggle_bookmark(&arg("url"), "");

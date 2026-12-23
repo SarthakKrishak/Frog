@@ -435,13 +435,23 @@ impl Store {
         self.db.prepare_cached("SELECT 1 FROM bookmarks WHERE url = ?").and_then(|mut q| q.exists([url])).unwrap_or(false)
     }
 
-    /// Address, title and folder of each bookmark whose text contains `query`.
-    pub fn bookmarks(&self, query: &str, limit: usize) -> Vec<(String, String, String)> {
+    pub fn move_bookmark(&self, url: &str, folder: &str) {
+        let _ = self.db.execute("UPDATE bookmarks SET folder = ?2 WHERE url = ?1", params![url, folder]);
+    }
+
+    pub fn rename_folder(&self, from: &str, to: &str) {
+        if !from.is_empty() && !to.is_empty() {
+            let _ = self.db.execute("UPDATE bookmarks SET folder = ?2 WHERE folder = ?1", [from, to]);
+        }
+    }
+
+    /// Address, title, folder and time of each bookmark whose text contains `query`.
+    pub fn bookmarks(&self, query: &str, limit: usize) -> Vec<(String, String, String, i64)> {
         let run = || -> rusqlite::Result<Vec<_>> {
             let mut q = self.db.prepare_cached(
-                "SELECT url, title, folder FROM bookmarks WHERE instr(lower(url || ' ' || title || ' ' || folder), lower(?1)) ORDER BY folder, added DESC, title LIMIT ?2",
+                "SELECT url, title, folder, added FROM bookmarks WHERE instr(lower(url || ' ' || title || ' ' || folder), lower(?1)) ORDER BY folder, added DESC, title LIMIT ?2",
             )?;
-            let rows = q.query_map(params![query, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = q.query_map(params![query, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect()
         };
         run().unwrap_or_default()
@@ -535,6 +545,9 @@ mod tests {
         assert!(s.toggle_bookmark("https://a.test/", "Alpha"));
         assert_eq!(s.add_bookmarks(&[("https://a.test/".into(), "Again".into(), String::new()), ("https://b.test/".into(), "Beta".into(), "Work".into()), ("javascript:x".into(), "No".into(), String::new())]), 1);
         assert_eq!(s.bookmarks("WORK", 9).len(), 1);
+        s.rename_folder("Work", "Jobs");
+        s.move_bookmark("https://a.test/", "Jobs");
+        assert_eq!(s.bookmarks("jobs", 9).len(), 2);
         assert!(s.is_bookmarked("https://a.test/") && !s.toggle_bookmark("https://a.test/", "Alpha") && !s.is_bookmarked("https://a.test/"));
         s.push_closed("https://one.test/", "One", "Default");
         s.push_closed("https://two.test/", "Two", "p2");
