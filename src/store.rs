@@ -44,6 +44,8 @@ pub struct Settings {
     pub auto_pip: bool,
     /// Ask video sites for formats this PC decodes in hardware.
     pub video_saver: bool,
+    /// The most of the processor Frog may use, in percent. 0 sets no limit.
+    pub cpu_limit: u8,
     /// Hours before an unused tab is archived. 0 keeps tabs.
     pub archive_hours: u32,
     /// Sites on the new tab page. Empty shows the most visited.
@@ -84,6 +86,7 @@ impl Default for Settings {
             hover_cards: true,
             auto_pip: false,
             video_saver: true,
+            cpu_limit: 0,
             archive_hours: 0,
             sites: Vec::new(),
             ai_links: true,
@@ -133,6 +136,9 @@ impl Settings {
         self.release_mins = self.release_mins.min(10_080);
         self.archive_hours = self.archive_hours.min(24 * 365);
         self.intensity = self.intensity.min(100);
+        if self.cpu_limit != 0 {
+            self.cpu_limit = self.cpu_limit.clamp(5, 90);
+        }
         if !self.profiles.iter().any(|p| p.id == FIRST_PROFILE) {
             self.profiles.insert(0, Profile { id: FIRST_PROFILE.into(), name: "Personal".into(), theme: self.theme.clone() });
         }

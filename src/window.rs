@@ -143,6 +143,8 @@ pub struct Browser {
     /// A link being previewed over the page.
     pub peek: Option<Peek>,
     pub minimized: bool,
+    /// Where it was when it closed.
+    pub placement: Option<(Option<[i32; 4]>, bool)>,
     pub fullscreen: Option<WINDOWPLACEMENT>,
     pub theme: Theme,
     pub scroll_to_active: bool,
@@ -221,6 +223,7 @@ impl Browser {
             groups: Vec::new(),
             peek: None,
             minimized: false,
+            placement: None,
             fullscreen: None,
             theme,
             scroll_to_active: false,
@@ -675,6 +678,29 @@ impl Browser {
 }
 
 impl Layout {
+    /// What changes when the mouse is over `hit`. `None` if that isn't one place.
+    fn lit(&self, hit: Hit) -> Option<Rect> {
+        let tab = |id: TabId| self.tiles.iter().chain(&self.tabs).find(|t| t.0 == id).map(|t| t.1);
+        Some(match hit {
+            Hit::None | Hit::Drag | Hit::SidebarEdge | Hit::SplitEdge | Hit::Head(_) => Rect::default(),
+            Hit::Tab(id) | Hit::TabClose(id) | Hit::TabSound(id) => tab(id)?,
+            Hit::Group(id) | Hit::GroupAdd(id) => self.groups.iter().find(|g| g.0 == id)?.2,
+            Hit::HeadClose(id) => self.panes.iter().find(|p| p.id == id)?.head,
+            Hit::NewTab => self.new_tab,
+            Hit::Profile => self.profile,
+            Hit::Menu => self.menu,
+            Hit::Sidebar => self.toggle,
+            Hit::Site(i) => *self.sites.get(i)?,
+            Hit::Assistant(i) => *self.assistants.get(i)?,
+            Hit::StartBox => self.start_box,
+            Hit::Minimize => self.caption[0],
+            Hit::Maximize => self.caption[1],
+            Hit::Close => self.caption[2],
+            Hit::Retry => return None,
+            _ => self.bar,
+        })
+    }
+
     /// Where a tab or group is listed.
     pub fn rect_of(&self, what: Hit) -> Option<Rect> {
         match what {
@@ -694,6 +720,8 @@ enum Row<'a> {
 thread_local! {
     /// How many sites the new tab page has, which the layout needs.
     pub static SITES: Cell<usize> = const { Cell::new(0) };
+    /// What each corner window looks like: its size and colour.
+    static CORNERS: RefCell<HashMap<isize, (i32, u32)>> = RefCell::default();
     /// How wide the names of profiles and groups are.
     static NAMES: RefCell<HashMap<String, f32>> = RefCell::default();
 }
@@ -877,6 +905,15 @@ pub fn request_close(hwnd: HWND) {
     }
 }
 
+thread_local! {
+    /// The user is dragging a window or its edge.
+    static MOVING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn is_moving() -> bool {
+    MOVING.get()
+}
+
 pub fn repaint(hwnd: HWND) {
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, false);
@@ -969,8 +1006,14 @@ pub fn relayout(app: &mut App, hwnd: HWND) {
             let c = w.corner(i * 2 + right as usize);
             let x = if right { r.right - px } else { r.left };
             unsafe {
-                let _ = SetWindowPos(c, Some(HWND_TOP), x, r.bottom - px, px, px, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                let _ = paint_corner(c, px, right, color);
+                // Already on top once it's up.
+                let more = if IsWindowVisible(c).as_bool() { SWP_NOZORDER } else { SWP_SHOWWINDOW };
+                let _ = SetWindowPos(c, Some(HWND_TOP), x, r.bottom - px, px, px, SWP_NOACTIVATE | more);
+                // Each is a picture handed to Windows, and rarely changes.
+                let look = (px, color.colorref().0);
+                if CORNERS.with_borrow_mut(|k| k.insert(c.0 as isize, look)) != Some(look) {
+                    let _ = paint_corner(c, px, right, color);
+                }
             }
         }
     }
@@ -1015,7 +1058,19 @@ pub struct Pond {
 fn keep_pond(app: &mut App, hwnd: HWND, l: &Layout) {
     let blank = |w: &Browser| !w.minimized && w.panes().iter().any(|t| t.is_blank());
     if !app.windows.iter().any(blank) {
-        app.pond = None;
+        // Kept a little while, as new tabs tend to come in a row and it takes time to make.
+        if let Some(p) = app.pond.as_mut().filter(|p| p.timer.is_none()) {
+            p.timer = Some(after(60_000, || {
+                app::try_with(|a| {
+                    if let Some(p) = &mut a.pond {
+                        p.timer = None;
+                    }
+                    if !a.windows.iter().any(|w| !w.minimized && w.panes().iter().any(|t| t.is_blank())) {
+                        a.pond = None;
+                    }
+                });
+            }));
+        }
         return;
     }
     let Some(w) = app.windows.iter().find(|w| w.hwnd == hwnd && blank(w)) else { return };
@@ -1550,15 +1605,24 @@ fn screen_to_dip(hwnd: HWND, lp: LPARAM) -> (f32, f32) {
 }
 
 fn hit_at(app: &mut App, hwnd: HWND, x: f32, y: f32) -> Hit {
-    let settings = app.settings.clone();
-    app.win(hwnd).map_or(Hit::None, |w| w.hit(&w.layout(&settings), x, y))
+    app.windows.iter().find(|w| w.hwnd == hwnd).map_or(Hit::None, |w| w.hit(&w.layout(&app.settings), x, y))
 }
 
 fn set_hover(app: &mut App, hwnd: HWND, hit: Hit) {
-    if let Some(w) = app.win(hwnd) {
-        if w.hover != hit {
-            w.hover = hit;
-            repaint(hwnd);
+    let Some(i) = app.windows.iter().position(|w| w.hwnd == hwnd) else { return };
+    let was = std::mem::replace(&mut app.windows[i].hover, hit);
+    if was == hit {
+        return;
+    }
+    // Only what lights up or goes out, not the whole window.
+    let l = app.windows[i].layout(&app.settings);
+    for hit in [was, hit] {
+        match l.lit(hit) {
+            Some(r) if r.w > 0.0 => unsafe {
+                let _ = InvalidateRect(Some(hwnd), Some(&r.inset(-8.0, -8.0).to_px(l.dpi)), false);
+            },
+            Some(_) => {}
+            None => repaint(hwnd),
         }
     }
 }
@@ -1833,7 +1897,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let painted = app::try_with(|a| {
                 let a: &App = a;
                 if let Some(w) = a.windows.iter().find(|w| w.hwnd == hwnd) {
-                    let _ = a.gfx.paint(hdc, ps.rcPaint, GetDpiForWindow(hwnd).max(96), |c| paint(a, w, c));
+                    let _ = a.gfx.paint_visible(hwnd, hdc, ps.rcPaint, GetDpiForWindow(hwnd).max(96), |c| paint(a, w, c));
                 }
             });
             let _ = EndPaint(hwnd, &ps);
@@ -1844,29 +1908,53 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_SIZE => {
             let minimized = wp.0 == SIZE_MINIMIZED as usize;
+            if minimized {
+                // Windows shrinks the window over a quarter of a second, and it should have the
+                // page in it all the way down.
+                after(400, move || {
+                    if IsIconic(hwnd).as_bool() {
+                        app::try_with(|a| a.on_minimized(hwnd, true));
+                    }
+                });
+                return done;
+            }
             let update = move |a: &mut App| {
-                a.on_minimized(hwnd, minimized);
-                if let Some(w) = a.win(hwnd).filter(|_| !minimized) {
+                a.on_minimized(hwnd, false);
+                if let Some(w) = a.win(hwnd) {
                     w.scroll_to_active = true;
                 }
-                if !minimized {
-                    a.relayout(hwnd);
-                    a.queue_save();
-                    crate::popup::follow(a, hwnd);
-                }
+                a.relayout(hwnd);
+                a.queue_save();
+                crate::popup::follow(a, hwnd);
             };
             if app::try_with(update).is_none() {
                 later(move || {
                     app::try_with(update);
                 });
             }
+            // Drawn before Windows shows the new size, so nothing old is stretched into it.
+            let _ = UpdateWindow(hwnd);
             done
+        }
+        WM_QUERYOPEN => {
+            // About to come back up: have the page there from the first frame.
+            app::try_with(|a| a.on_minimized(hwnd, false));
+            LRESULT(1)
+        }
+        WM_ENTERSIZEMOVE => {
+            MOVING.set(true);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_EXITSIZEMOVE => {
+            MOVING.set(false);
+            app::try_with(|a| a.on_moved(hwnd));
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_MOVE => {
             app::try_with(|a| {
-                a.queue_save();
-                if let Some(web) = a.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
-                    let _ = web.controller.NotifyParentWindowPositionChanged();
+                // The page only needs to know where it ends up.
+                if !is_moving() {
+                    a.on_moved(hwnd);
                 }
                 crate::peek::place(a, hwnd);
                 crate::update::place(a, hwnd);
@@ -1924,7 +2012,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_CLOSE => {
-            app::try_with(|a| a.close_window(hwnd));
+            // Out of sight at once. Saving and closing its pages can take a moment.
+            app::try_with(|a| {
+                if let Some(w) = a.win(hwnd) {
+                    w.placement = Some(placement(hwnd));
+                }
+                a.close_popup();
+                a.close_card();
+            });
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            later(move || {
+                app::try_with(|a| a.close_window(hwnd));
+            });
             done
         }
         WM_ENDSESSION if wp.0 != 0 => {

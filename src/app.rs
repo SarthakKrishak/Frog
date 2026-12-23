@@ -26,7 +26,7 @@ use crate::theme::{Color, Theme};
 use crate::util::{h, host_of, resolve_input, short_host, unix_now};
 use crate::web::{Opener, Shared, Web};
 use crate::window::{self, Browser};
-use crate::{ext, keys, shield, update, usage};
+use crate::{budget, ext, keys, shield, update, usage};
 
 pub type TabId = u32;
 pub type GroupId = u32;
@@ -302,6 +302,7 @@ pub struct App {
     pub ai_icons: Vec<Option<ID2D1Bitmap>>,
     pub ext: ext::State,
     pub usage: usage::State,
+    pub budget: budget::State,
     pub update: update::State,
     /// What became of the last import from another browser.
     pub import_note: String,
@@ -359,6 +360,19 @@ pub fn shield_applies(host: &str) -> bool {
 
 const DIRTY_JS: &str = "[...document.querySelectorAll('input,textarea,[contenteditable=\"true\"]')].some(e=>e.isContentEditable?e.textContent.trim():/^(hidden|submit|button|checkbox|radio)$/.test(e.type)?0:e.value!==e.defaultValue)";
 
+/// Writes tabs and settings to disk, but not while a window is being dragged: it would stutter.
+fn save_now() {
+    if window::is_moving() {
+        after(1000, save_now);
+        return;
+    }
+    try_with(|a| {
+        a.save_queued = false;
+        a.save_session();
+        a.store.save_settings(&a.settings);
+    });
+}
+
 impl App {
     pub fn new(dir: PathBuf) -> std::result::Result<Self, String> {
         let store = Store::open(&dir)?;
@@ -382,6 +396,7 @@ impl App {
             ai_icons: Vec::new(),
             ext: ext::State::default(),
             usage: usage::State::default(),
+            budget: budget::State::default(),
             update: update::State::default(),
             import_note: String::new(),
             system_dark: window::system_is_dark(),
@@ -440,6 +455,7 @@ impl App {
         self.start_shield();
         self.start_video();
         usage::watch(self);
+        budget::watch(self);
         let session = if (self.settings.restore || again) && !private { self.store.load_session() } else { Session::default() };
         let mut windows: Vec<SavedWindow> = session.windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
         let mut url = url;
@@ -657,7 +673,7 @@ impl App {
     fn snapshot(&self) -> Session {
         let windows = self.windows.iter().filter(|w| !w.private).map(|w| {
             let tabs: Vec<&Tab> = w.tabs.iter().filter(|t| !t.is_blank()).collect();
-            let (bounds, maximized) = window::placement(w.hwnd);
+            let (bounds, maximized) = w.placement.unwrap_or_else(|| window::placement(w.hwnd));
             SavedWindow {
                 active: tabs.iter().position(|t| Some(t.id) == w.active).unwrap_or(0),
                 tabs: tabs.iter().map(|t| t.saved()).collect(),
@@ -679,13 +695,17 @@ impl App {
     /// Saves soon, once, however many changes come in.
     pub fn queue_save(&mut self) {
         if !std::mem::replace(&mut self.save_queued, true) {
-            after(2000, || {
-                try_with(|a| {
-                    a.save_queued = false;
-                    a.save_session();
-                    a.store.save_settings(&a.settings);
-                });
-            });
+            after(2000, save_now);
+        }
+    }
+
+    /// A window has come to rest somewhere else.
+    pub fn on_moved(&mut self, hwnd: HWND) {
+        self.queue_save();
+        if let Some(web) = self.active_tab(hwnd).and_then(|t| t.web.as_ref()) {
+            unsafe {
+                let _ = web.controller.NotifyParentWindowPositionChanged();
+            }
         }
     }
 
@@ -1052,7 +1072,14 @@ impl App {
             if pip && self.tab(hwnd, old).is_some_and(|t| t.audible) {
                 self.pop_out(hwnd, old);
             }
-            self.on_hidden(hwnd, old);
+            // Once the new one has had its turn to show.
+            later(move || {
+                try_with(|a| {
+                    if !a.is_shown(hwnd, old) {
+                        a.on_hidden(hwnd, old);
+                    }
+                });
+            });
         }
         window::update_title(self, hwnd);
         if self.popup.is_none() {
@@ -2224,6 +2251,9 @@ impl App {
         }
         if old.sites != self.settings.sites {
             self.load_sites();
+        }
+        if old.cpu_limit != self.settings.cpu_limit {
+            budget::watch(self);
         }
         if old.archive_hours != self.settings.archive_hours {
             self.archive_old();

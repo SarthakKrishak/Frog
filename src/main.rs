@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod budget;
 mod card;
 mod dispatch;
 mod ext;

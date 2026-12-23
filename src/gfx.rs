@@ -1,7 +1,9 @@
 //! Drawing. Direct2D's software rasterizer into a temporary bitmap, only when something
 //! changed: no GPU context, no swap chain and no retained back buffer in this process.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -70,7 +72,7 @@ pub enum Font {
     IconSmall,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Hash)]
 pub enum Align {
     Left,
     Center,
@@ -82,10 +84,15 @@ pub struct Gfx {
     wic: IWICImagingFactory,
     target: ID2D1DCRenderTarget,
     formats: HashMap<Font, IDWriteTextFormat>,
+    /// Lines of text as laid out before, with their widths. Working that out takes longer than
+    /// drawing them, and most stay the same from one frame to the next.
+    lines: RefCell<HashMap<u64, (IDWriteTextLayout, f32)>>,
 }
 
 pub struct Canvas<'a> {
     gfx: &'a Gfx,
+    /// What's being drawn. Anything outside it is skipped.
+    area: Rect,
 }
 
 impl Gfx {
@@ -135,8 +142,17 @@ impl Gfx {
                 f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 formats.insert(font, f);
             }
-            Ok(Self { dwrite, wic, target, formats })
+            Ok(Self { dwrite, wic, target, formats, lines: RefCell::default() })
         }
+    }
+
+    /// Draws what needs drawing of a window after `BeginPaint`, piece by piece: the page is
+    /// another process's window, so what it covers isn't drawn at all.
+    pub fn paint_visible(&self, hwnd: HWND, hdc: HDC, dirty: RECT, dpi: u32, f: impl Fn(&Canvas)) -> Result<()> {
+        for r in visible(hwnd, hdc).unwrap_or_else(|| vec![dirty]) {
+            self.paint(hdc, r, dpi, &f)?;
+        }
+        Ok(())
     }
 
     /// Draws the area `dirty` (in pixels) of a window through `f`, which works in DIPs.
@@ -155,7 +171,8 @@ impl Gfx {
                 self.target.BeginDraw();
                 let s = 96.0 / dpi as f32;
                 self.target.SetTransform(&Matrix3x2::translation(-dirty.left as f32 * s, -dirty.top as f32 * s));
-                f(&Canvas { gfx: self });
+                let area = Rect::new(dirty.left as f32 * s, dirty.top as f32 * s, w as f32 * s, h as f32 * s);
+                f(&Canvas { gfx: self, area });
                 self.target.EndDraw(None, None)?;
                 BitBlt(hdc, dirty.left, dirty.top, w, h, Some(mem), 0, 0, SRCCOPY)
             })();
@@ -164,6 +181,33 @@ impl Gfx {
             let _ = DeleteDC(mem);
             result
         }
+    }
+
+    /// One line laid out and aligned in a space of `w` by `h`, and how wide it is.
+    fn line(&self, s: &str, font: Font, w: f32, h: f32, align: Align) -> Result<(IDWriteTextLayout, f32)> {
+        let mut key = DefaultHasher::new();
+        (s, font, w.to_bits(), h.to_bits(), align).hash(&mut key);
+        let key = key.finish();
+        if let Some((layout, width)) = self.lines.borrow().get(&key) {
+            return Ok((layout.clone(), *width));
+        }
+        let layout = self.layout(s, font, w, h)?;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            layout.GetMetrics(&mut m)?;
+            let fits = m.widthIncludingTrailingWhitespace <= w + 0.5;
+            layout.SetTextAlignment(match align {
+                Align::Center if fits => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::Right if fits => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                _ => DWRITE_TEXT_ALIGNMENT_LEADING,
+            })?;
+        }
+        let mut lines = self.lines.borrow_mut();
+        if lines.len() >= 400 {
+            lines.clear();
+        }
+        lines.insert(key, (layout.clone(), m.widthIncludingTrailingWhitespace));
+        Ok((layout, m.widthIncludingTrailingWhitespace))
     }
 
     /// Decodes a PNG, scaled down to at most `max` pixels so large icons don't stay in memory.
@@ -259,7 +303,52 @@ fn turn_hues(degrees: f32, colour: f32, light: f32) -> [[i32; 3]; 3] {
     m
 }
 
+/// The parts of a window that `hdc`, from `BeginPaint`, can draw on.
+fn visible(hwnd: HWND, hdc: HDC) -> Option<Vec<RECT>> {
+    const SYSRGN: i32 = 4;
+    const HEAD: usize = std::mem::size_of::<RGNDATAHEADER>();
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        let got = GetRandomRgn(hdc, region, SYSRGN);
+        let size = GetRegionData(region, 0, None) as usize;
+        // Whole u64s, for the alignment the header wants.
+        let mut data = vec![0u64; size.div_ceil(8)];
+        let read = got == 1 && size > HEAD && GetRegionData(region, size as u32, Some(data.as_mut_ptr() as *mut RGNDATA)) != 0;
+        let _ = DeleteObject(region.into());
+        if !read {
+            return None;
+        }
+        let count = (*(data.as_ptr() as *const RGNDATAHEADER)).nCount as usize;
+        let rects = std::slice::from_raw_parts((data.as_ptr() as *const u8).add(HEAD) as *const RECT, count);
+        let mut origin = POINT::default();
+        let _ = ClientToScreen(hwnd, &mut origin);
+        let moved = rects.iter().map(|r| RECT { left: r.left - origin.x, top: r.top - origin.y, right: r.right - origin.x, bottom: r.bottom - origin.y });
+        Some(join(moved.collect()))
+    }
+}
+
+/// Puts together strips that lie right above one another, and gives up on very ragged areas.
+fn join(rects: Vec<RECT>) -> Vec<RECT> {
+    let mut out: Vec<RECT> = Vec::new();
+    for r in rects {
+        match out.iter_mut().find(|o| o.left == r.left && o.right == r.right && o.bottom == r.top) {
+            Some(o) => o.bottom = r.bottom,
+            None => out.push(r),
+        }
+    }
+    if out.len() > 8 {
+        let whole = out.iter().fold(out[0], |a, r| RECT { left: a.left.min(r.left), top: a.top.min(r.top), right: a.right.max(r.right), bottom: a.bottom.max(r.bottom) });
+        return vec![whole];
+    }
+    out
+}
+
 impl Canvas<'_> {
+    /// Whether any of `r` is being drawn.
+    pub fn sees(&self, r: &Rect) -> bool {
+        r.x < self.area.right() && r.right() > self.area.x && r.y < self.area.bottom() && r.bottom() > self.area.y
+    }
+
     fn rt(&self) -> &ID2D1DCRenderTarget {
         &self.gfx.target
     }
@@ -280,6 +369,9 @@ impl Canvas<'_> {
     }
 
     pub fn fill(&self, r: Rect, c: Color) {
+        if !self.sees(&r) {
+            return;
+        }
         if let Some(b) = self.brush(c) {
             unsafe { self.rt().FillRectangle(&r.d2d(), &b) }
         }
@@ -292,6 +384,9 @@ impl Canvas<'_> {
     }
 
     pub fn round(&self, r: Rect, radius: f32, c: Color) {
+        if !self.sees(&r) {
+            return;
+        }
         if let Some(b) = self.brush(c) {
             unsafe { self.rt().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b) }
         }
@@ -299,6 +394,9 @@ impl Canvas<'_> {
 
     /// A picture made for exactly this place, with rounded corners.
     pub fn photo(&self, bmp: &ID2D1Bitmap, r: Rect, radius: f32) {
+        if !self.sees(&r) {
+            return;
+        }
         unsafe {
             let size = bmp.GetSize();
             let props = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: Matrix3x2 { M11: r.w / size.width, M22: r.h / size.height, M31: r.x, M32: r.y, ..Default::default() } };
@@ -310,6 +408,9 @@ impl Canvas<'_> {
 
     /// A soft shadow for something resting on the page.
     pub fn lift(&self, r: Rect, radius: f32, strength: f32) {
+        if !self.sees(&r.inset(-8.0, -8.0)) {
+            return;
+        }
         for i in 1..=5 {
             let i = i as f32;
             self.round(Rect { y: r.y + 1.0 + i * 0.6, ..r }.inset(-i * 0.9, -i * 0.9), radius + i * 0.9, rgb(0x06180F).alpha(0.05 * strength));
@@ -349,6 +450,9 @@ impl Canvas<'_> {
     }
 
     pub fn outline(&self, r: Rect, radius: f32, c: Color) {
+        if !self.sees(&r) {
+            return;
+        }
         if let Some(b) = self.brush(c) {
             let r = r.inset(0.5, 0.5);
             unsafe { self.rt().DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b, 1.0, None) }
@@ -364,6 +468,9 @@ impl Canvas<'_> {
     }
 
     pub fn image(&self, bmp: &ID2D1Bitmap, r: Rect, opacity: f32) {
+        if !self.sees(&r) {
+            return;
+        }
         unsafe { self.rt().DrawBitmap(bmp, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
@@ -380,19 +487,16 @@ impl Canvas<'_> {
     /// Draws one line, centred vertically. Text that doesn't fit fades out instead of
     /// ending in an ellipsis. Returns the width drawn.
     pub fn text(&self, s: &str, r: Rect, font: Font, c: Color, align: Align) -> f32 {
-        if s.is_empty() || r.w <= 1.0 {
+        // What's to the left still counts, as something may be placed after it.
+        if s.is_empty() || r.w <= 1.0 || r.y >= self.area.bottom() || r.bottom() <= self.area.y || r.x >= self.area.right() {
             return 0.0;
         }
-        let Ok(layout) = self.gfx.layout(s, font, r.w, r.h) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
+        let Ok((layout, width)) = self.gfx.line(s, font, r.w, r.h, align) else { return 0.0 };
+        if r.right() <= self.area.x {
+            return width.min(r.w);
+        }
         unsafe {
-            let _ = layout.GetMetrics(&mut m);
-            let fits = m.widthIncludingTrailingWhitespace <= r.w + 0.5;
-            let _ = layout.SetTextAlignment(match align {
-                Align::Center if fits => DWRITE_TEXT_ALIGNMENT_CENTER,
-                Align::Right if fits => DWRITE_TEXT_ALIGNMENT_TRAILING,
-                _ => DWRITE_TEXT_ALIGNMENT_LEADING,
-            });
+            let fits = width <= r.w + 0.5;
             let brush: Option<ID2D1Brush> = if fits {
                 self.brush(c).and_then(|b| b.cast().ok())
             } else {
@@ -403,7 +507,7 @@ impl Canvas<'_> {
                 self.rt().DrawTextLayout(Vector2 { X: r.x, Y: r.y }, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
         }
-        m.widthIncludingTrailingWhitespace.min(r.w)
+        width.min(r.w)
     }
 
     pub fn icon(&self, glyph: &str, r: Rect, c: Color) {

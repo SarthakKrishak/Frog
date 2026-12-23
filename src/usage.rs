@@ -15,6 +15,7 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::Win32::System::Threading::*;
 
 use crate::app::{self, App, Cmd, TabCmd, TabId};
+use crate::budget::Load;
 use crate::dispatch::{after, cancel, later};
 use crate::ext;
 use crate::gfx::{Align, Canvas, Font, Rect};
@@ -107,7 +108,7 @@ fn ticks(t: FILETIME) -> u64 {
 }
 
 /// When a process started, its processor time so far, and the memory only it uses.
-fn read_process(pid: u32) -> Option<(u64, u64, u64)> {
+pub fn read_process(pid: u32) -> Option<(u64, u64, u64)> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut born, mut gone, mut kernel, mut user) = Default::default();
@@ -332,6 +333,7 @@ struct Use {
     cpu: Option<f64>,
     mem: u64,
     flag: Option<Flag>,
+    held: bool,
 }
 
 /// One process, ready to be counted.
@@ -342,6 +344,8 @@ struct Taken {
     now: Option<f64>,
     lately: Option<f64>,
     mem: u64,
+    /// Slowed down to keep Frog under its limit.
+    held: bool,
 }
 
 /// The computer it all runs on.
@@ -384,7 +388,7 @@ fn add_up(taken: &[Taken], frames: &Frames, tab_of: &HashMap<u32, TabId>, comput
     let home_of = |id: &TabId| homes.iter().find(|h| h.contains(id)).cloned().unwrap_or_else(|| vec![*id]);
 
     let mut order = Vec::new();
-    let mut sums: HashMap<Owner, (Option<f64>, f64, u64)> = HashMap::new();
+    let mut sums: HashMap<Owner, (Option<f64>, f64, u64, bool)> = HashMap::new();
     for t in taken {
         let owner = match t.part {
             Part::Frog => Owner::Frog,
@@ -407,18 +411,19 @@ fn add_up(taken: &[Taken], frames: &Frames, tab_of: &HashMap<u32, TabId>, comput
         };
         let sum = sums.entry(owner.clone()).or_insert_with(|| {
             order.push(owner);
-            (None, 0.0, 0)
+            (None, 0.0, 0, false)
         });
         if let Some(now) = t.now {
             sum.0 = Some(sum.0.unwrap_or(0.0) + now);
         }
         sum.1 += t.lately.unwrap_or(0.0);
         sum.2 += t.mem;
+        sum.3 |= t.held;
     }
     order
         .into_iter()
         .map(|owner| {
-            let (now, lately, mem) = sums[&owner];
+            let (now, lately, mem, held) = sums[&owner];
             let slack = if was.contains(&owner) { 0.75 } else { 1.0 };
             let share = if matches!(&owner, Owner::Tabs(ids) if ids.iter().all(|id| quiet.contains(id))) { 0.5 } else { 1.0 };
             let flag = if lately >= heavy_cores(computer.cores, computer.full) * slack * share {
@@ -426,17 +431,23 @@ fn add_up(taken: &[Taken], frames: &Frames, tab_of: &HashMap<u32, TabId>, comput
             } else {
                 (mem as f64 >= heavy_memory(computer.ram) as f64 * slack).then_some(Flag::Memory)
             };
-            Use { owner, cpu: now.map(|n| (n / computer.cores).min(1.0)), mem, flag }
+            Use { owner, cpu: now.map(|n| (n / computer.cores).min(1.0)), mem, flag, held }
         })
         .collect()
 }
 
-fn uses(app: &App) -> Vec<Use> {
+/// The pages nobody sees or hears.
+fn quiet(app: &App) -> HashSet<TabId> {
     let mut quiet = HashSet::new();
     for w in &app.windows {
         let shown = w.shown();
         quiet.extend(w.tabs.iter().filter(|t| !t.audible && (w.minimized || !shown.contains(&t.id))).map(|t| t.id));
     }
+    quiet
+}
+
+/// Which tab each main frame belongs to.
+fn main_frames(app: &App) -> HashMap<u32, TabId> {
     let mut tab_of = HashMap::new();
     for t in app.windows.iter().flat_map(|w| w.tabs.iter().chain(w.peek.iter().map(|p| &p.tab))) {
         let mut id = 0;
@@ -444,8 +455,40 @@ fn uses(app: &App) -> Vec<Use> {
             tab_of.insert(id, t.id);
         }
     }
+    tab_of
+}
+
+/// What Frog takes of the whole computer's processor right now.
+pub fn total(app: &mut App) -> f64 {
+    read(app);
+    app.usage.procs.values().filter_map(|p| rate(&p.times, SHOWN)).sum::<f64>() / cores()
+}
+
+/// Works out what each page's process takes, and all the rest of Frog together.
+pub fn loads(app: &mut App, done: impl FnOnce(&mut App, f64, Vec<Load>) + 'static) {
+    ask_frames(app, move |a| {
+        let (quiet, tab_of) = (quiet(a), main_frames(a));
+        let (mut others, mut pages) = (0.0, Vec::new());
+        for (&pid, p) in &a.usage.procs {
+            let cpu = rate(&p.times, SHOWN).unwrap_or(0.0) / cores();
+            if p.part != Part::Pages {
+                others += cpu;
+                continue;
+            }
+            let here = a.usage.frames.get(&pid).map(Vec::as_slice).unwrap_or_default();
+            // One the engine hasn't placed yet may well be the page being opened.
+            let seen = here.is_empty() || here.iter().any(|f| tab_of.get(&f.0).is_none_or(|t| !quiet.contains(t)));
+            pages.push(Load { pid, born: p.born, cpu, seen });
+        }
+        pages.sort_by_key(|l| l.pid);
+        done(a, others, pages);
+    });
+}
+
+fn uses(app: &App) -> Vec<Use> {
+    let (quiet, tab_of) = (quiet(app), main_frames(app));
     let mut taken: Vec<Taken> = app.usage.procs.iter()
-        .map(|(&pid, p)| Taken { pid, part: p.part.clone(), now: rate(&p.times, SHOWN).or_else(|| rate(&p.times, Duration::from_millis(500))), lately: rate(&p.times, SUSTAINED), mem: p.mem })
+        .map(|(&pid, p)| Taken { pid, part: p.part.clone(), now: rate(&p.times, SHOWN).or_else(|| rate(&p.times, Duration::from_millis(500))), lately: rate(&p.times, SUSTAINED), mem: p.mem, held: app.budget.is_held(pid) })
         .collect();
     taken.sort_by_key(|t| t.pid);
     add_up(&taken, &app.usage.frames, &tab_of, &computer(&app.usage), &app.usage.flagged, &quiet)
@@ -539,6 +582,8 @@ pub struct Panel {
     mem: u64,
     computer_cpu: Option<f64>,
     computer_mem: (u64, u64),
+    /// The most Frog may use, in percent, while that holds pages back.
+    holding: Option<u8>,
     asleep: usize,
     pub over: Option<Act>,
     pub scroll: f32,
@@ -626,7 +671,7 @@ fn describe(app: &mut App, old: Option<Panel>) -> Panel {
     let waiting: Vec<TabId> = app.windows.iter().flat_map(|w| &w.tabs).filter(|t| t.web.is_some() && !counted.contains(&t.id)).map(|t| t.id).collect();
     for id in waiting {
         let owner = Owner::Tabs(vec![id]);
-        lines.push(page_line(app, &[id], &Use { owner, cpu: None, mem: 0, flag: None }));
+        lines.push(page_line(app, &[id], &Use { owner, cpu: None, mem: 0, flag: None, held: false }));
     }
 
     let before: Vec<Owner> = old.as_ref().map(|o| o.lines.iter().map(|l| l.owner.clone()).collect()).unwrap_or_default();
@@ -644,6 +689,7 @@ fn describe(app: &mut App, old: Option<Panel>) -> Panel {
         mem: uses.iter().map(|u| u.mem).sum(),
         computer_cpu: computer_cpu(&app.usage),
         computer_mem: computer_memory(),
+        holding: app.budget.any().then_some(app.settings.cpu_limit),
         asleep,
         over: old.as_ref().and_then(|o| o.over),
         scroll: old.map_or(0.0, |o| o.scroll),
@@ -672,6 +718,7 @@ fn page_line(app: &App, ids: &[TabId], u: &Use) -> Line {
         _ => "",
     };
     let detail = match u.flag {
+        _ if u.held => format!("{site}, held back to keep Frog under {}%", app.settings.cpu_limit),
         Some(Flag::Cpu) => "Using a lot of CPU".to_string(),
         Some(Flag::Memory) => "Using a lot of memory".to_string(),
         None if found.len() == 2 => format!("{site}, with 1 more tab"),
@@ -721,6 +768,9 @@ impl Panel {
 
     /// Whether something is wrong, and what to say about it.
     fn verdict(&self) -> (bool, String) {
+        if let Some(n) = self.holding {
+            return (false, format!("Keeping Frog under {n}% of the CPU"));
+        }
         let flagged: Vec<&Line> = self.lines.iter().filter(|l| l.flag.is_some()).collect();
         let (_, ram) = self.computer_mem;
         match flagged[..] {
@@ -935,7 +985,7 @@ mod tests {
     const PC: Computer = Computer { cores: 4.0, full: false, ram: 8 << 30 };
 
     fn page(pid: u32, cores: f64, mb: u64) -> Taken {
-        Taken { pid, part: Part::Pages, now: Some(cores), lately: Some(cores), mem: mb * MB }
+        Taken { pid, part: Part::Pages, now: Some(cores), lately: Some(cores), mem: mb * MB, held: false }
     }
 
     #[test]

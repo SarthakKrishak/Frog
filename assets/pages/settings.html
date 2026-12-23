@@ -29,6 +29,8 @@
   <select id="sleep" data-key="sleep_secs" data-number><option value="10">After 10 seconds</option><option value="30">After 30 seconds</option><option value="300">After 5 minutes</option><option value="1800">After 30 minutes</option><option value="0">Never</option></select></div>
 <div class="row"><label for="release"><strong>Free memory from sleeping tabs</strong><p>They reload when you return. Tabs with unsent typing are kept.</p></label>
   <select id="release" data-key="release_mins" data-number><option value="10">After 10 minutes</option><option value="30">After 30 minutes</option><option value="120">After 2 hours</option><option value="0">Never</option></select></div>
+<div class="row"><label for="budget"><strong>CPU budget</strong><p>The most of this PC&rsquo;s CPU Frog may use. Heavy pages are slowed down to stay under it, background ones first.</p></label>
+  <select id="budget" data-key="cpu_limit" data-number><option value="0">No limit</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="50">50%</option></select></div>
 <div class="row"><label for="saver"><strong>Video saver</strong><p>Asks video sites for formats your graphics chip can decode, so the CPU doesn't have to.</p></label><input class="switch" type="checkbox" id="saver" data-key="video_saver"></div>
 <div class="row"><label for="archive"><strong>Archive unused tabs</strong><p>Pinned tabs stay. Find archived ones in History.</p></label>
   <select id="archive" data-key="archive_hours" data-number><option value="0">Never</option><option value="12">After 12 hours</option><option value="24">After a day</option><option value="168">After a week</option><option value="720">After 30 days</option></select></div>
